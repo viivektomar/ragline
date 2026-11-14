@@ -4,3 +4,6 @@ docling[ocrmac]==2.148.0  # ocrmac = Apple Vision OCR on macOS; drop the extra o
 transformers==5.22.2  # PP-DocLayoutV3 layout model (needs >= the version that added it)
 torch==2.15.0
 pillow==13.0.0
+fastapi==0.162.7  # api.py
+uvicorn==0.54.0
+python-multipart==0.0.33  # file uploads in FastAPI

@@ -118,6 +118,19 @@ def test():
     # markdown input keeps heading levels
     md = ingest.parse(tmp / "a.md")
     assert [e.element_type for e in md.elements] == ["heading", "paragraph"]
+
+    # API: upload -> parsed doc + files on disk; a "../" filename can't escape the output dir
+    import os
+    from fastapi.testclient import TestClient
+    import api
+    api.OUT = tmp / "api_out"
+    client = TestClient(api.app)
+    r = client.post("/parse", files={"file": ("../../evil.md", (tmp / "a.md").read_bytes())})
+    assert r.status_code == 200 and r.json()["elements"][0]["element_type"] == "heading", r.text
+    assert (api.OUT / "evil.md").exists() and r.json()["source"] == "evil.md"
+    os.environ.pop("GEMINI_API_KEY", None)
+    r = client.post("/parse", files={"file": ("a.md", b"# x")})
+    assert r.status_code == 200 and r.json()["metadata"]["vlm"].startswith("skipped")  # no key: parse still works
     print("all checks passed")
 
 
