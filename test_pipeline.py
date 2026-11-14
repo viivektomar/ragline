@@ -4,7 +4,10 @@ from pathlib import Path
 
 import pymupdf
 
-import pipeline as P
+import ingest
+from ingest import assemble, pdf, profile, retry, sniff, text_checks
+from ingest import config as C
+from ingest.parsers import layout_parser
 
 
 def test():
@@ -18,41 +21,79 @@ def test():
     for i in range(12):
         page.insert_text((72, 130 + i * 14), f"Body line {i} with ordinary text in it.", fontsize=11)
     doc.save(fake)
-    assert P.sniff(fake) == "application/pdf"
+    assert sniff.sniff(fake) == "application/pdf"
     (tmp / "a.md").write_text("# Title\n\nhello")
-    assert P.sniff(tmp / "a.md") == "text/markdown"
+    assert sniff.sniff(tmp / "a.md") == "text/markdown"
 
     # garbage + gate
-    assert P.garbage_ratio("normal text") == 0
-    assert P.garbage_ratio("��ab") == 0.5
-    assert P.nonword_ratio("o r !4;-1i^4/ 4lA /t /'J-'VV ^4-t") > P.MAX_NONWORD  # bad OCR layer
-    assert P.nonword_ratio("C Y B E R T R U C K delivered 1,234 cars.") == 0  # letter-spaced caption is fine
+    assert text_checks.garbage_ratio("normal text") == 0
+    assert text_checks.garbage_ratio("��ab") == 0.5
+    assert text_checks.undecodable("=<6>?J+B:F>*:</+>?7-<#0(1923# =<6>?J+-?7:,A+,5*/#0(1$23#")  # shifted chart font (TraceMonkey)
+    assert not text_checks.undecodable("1 for (var i = 2; i < 100; ++i) { if (!primes[i]) continue", "code")
+    assert not text_checks.undecodable("see http://image-net.org/challenges/LSVRC/2015/ and dk = dv = 64")
+    assert text_checks.nonword_ratio("o r !4;-1i^4/ 4lA /t /'J-'VV ^4-t") > C.MAX_NONWORD  # bad OCR layer
+    assert text_checks.nonword_ratio("C Y B E R T R U C K delivered 1,234 cars.") == 0  # letter-spaced caption is fine
     printer_codes = {"chars": 139, "garbage": 0, "nonword": 0.47}  # blank page with GPO codes: too short to judge
-    assert not P.is_junk(printer_codes) and P.is_junk({**printer_codes, "chars": 580})
+    assert not text_checks.is_junk(printer_codes) and text_checks.is_junk({**printer_codes, "chars": 580})
     scanned = {"chars": 0, "image_cov": 0.95}
     plain = {"chars": 900, "image_cov": 0, "garbage": 0, "nonword": 0.1, "invisible": 0, "vector_lines": 0, "two_col": False}
-    assert P.route({**plain, **scanned}) == "ocr"
-    assert P.route(plain) == "pymupdf"
-    assert P.route({**plain, "image_cov": 1.0, "invisible": 1.0}) == "ocr"  # scan with someone else's OCR layer
-    assert P.gate([], scanned) == ["empty"]
-    assert P.gate([], {"chars": 0, "image_cov": 0.0}) == []  # truly blank page passes
+    assert profile.route({**plain, **scanned}) == "layout_ocr"
+    assert profile.route(plain) == "pymupdf"
+    assert profile.route({**plain, "image_cov": 1.0, "invisible": 1.0}) == "layout_ocr"  # scan with someone else's OCR layer
+    assert profile.route({**plain, "two_col": True}) == "layout"
+    assert profile.route({**plain, "vector_figs": 1}) == "layout"  # vector chart: PyMuPDF would drop the drawing
+    assert pdf.gate([], scanned) == ["empty"]
+    assert pdf.gate([], {"chars": 0, "image_cov": 0.0}) == []  # truly blank page passes
+
+    # region gate signal: OCR'd handwriting is letters but not words (real OCR output from our corpus)
+    assert text_checks.word_rate("Fair deig, bat high wme serongs in du traits") < C.MIN_WORD_RATE
+    assert text_checks.word_rate("Jamaican Werewolf Coup Aborted in the capital") >= C.MIN_WORD_RATE
+    assert text_checks.word_rate("IRS Spies On Own Workers who refuses lists") >= C.MIN_WORD_RATE  # inflections + names
+    assert text_checks.word_rate("всю ночь пої anderole wise all der") < C.MIN_WORD_RATE  # OCR guessed Cyrillic on English ink
+
+    # words go to the smallest region holding their centre; nothing outside a region is lost
+    boxes = [(0, 0, 100, 100), (10, 10, 50, 50)]
+    got, orphans = layout_parser.assign([(20, 20, 30, 30, "inner"), (60, 60, 70, 70, "outer"), (200, 200, 210, 210, "lost")], boxes)
+    assert got == {1: [(20, 20, 30, 30, "inner")], 0: [(60, 60, 70, 70, "outer")]} and orphans == [(200, 200, 210, 210, "lost")]
+
+    # running header on every page is dropped, body text that repeats mid-page is kept
+    hdr = lambda n: {"type": "paragraph", "text": f"Annual Report 2023 | Page {n}", "bbox": (50, 20, 300, 35)}
+    body = {"type": "paragraph", "text": "Same sentence", "bbox": (50, 400, 300, 420)}
+    pages, rep = pdf.drop_repeating([(n, [hdr(n), body]) for n in range(1, 6)], {n: 800 for n in range(1, 6)})
+    assert rep == ["annual report # | page #"] and all(raws == [body] for _, raws in pages)
+
+    # VLM upload: transparent PNG becomes white (not black) JPEG; existing JPEG is passed through untouched
+    import io
+    from PIL import Image
+    from ingest.vlm import apply as vlm, gemini
+    Image.new("RGBA", (40, 40), (0, 0, 0, 0)).save(tmp / "t.png")
+    assert Image.open(io.BytesIO(gemini.to_vlm_jpeg(tmp / "t.png"))).getpixel((20, 20)) > (240, 240, 240)
+    Image.new("RGB", (40, 40), "red").save(tmp / "r.jpg")
+    assert gemini.to_vlm_jpeg(tmp / "r.jpg") == (tmp / "r.jpg").read_bytes()
+    # empty figure placeholders stay out of markdown; a transcribed figure shows its content under the image
+    from ingest.models import Element
+    figs = [Element(id="a", element_type="figure", text="", meta={"page": 1}),
+            Element(id="b", element_type="figure", text="", meta={"page": 1, "image_ref": "x.png"})]
+    vlm.apply_figure(figs[1], "| a | b |\n|---|---|\n| 12 | 3.5 |")
+    assert assemble.to_markdown(figs) == "<!-- page 1 -->\n\n![figure](x.png)\n\n| a | b |\n|---|---|\n| 12 | 3.5 |\n"
+    assert vlm.length_check("a" * 100, "b" * 90) == "ok" and vlm.length_check("a" * 500, "b" * 90).startswith("length")
 
     # batching
-    assert list(P.contiguous([1, 2, 3, 7, 8], size=2)) == [[1, 2], [3], [7, 8]]
+    assert list(pdf.contiguous([1, 2, 3, 7, 8], size=2)) == [[1, 2], [3], [7, 8]]
 
     # retry: transient errors retried, then succeed
     calls = []
-    P.time.sleep = lambda s: None
+    retry.time.sleep = lambda s: None
 
     def flaky():
         calls.append(1)
         if len(calls) < 3:
             raise TimeoutError
         return "ok"
-    assert P.with_retry(flaky) == "ok" and len(calls) == 3
+    assert retry.with_retry(flaky) == "ok" and len(calls) == 3
 
     # end to end on the born-digital PDF: pymupdf route, heading detected, path carried
-    d = P.parse(fake)
+    d = ingest.parse(fake)
     assert d.metadata["pages"][0]["used"] == "pymupdf", d.metadata["pages"]
     assert d.elements[0].element_type == "heading" and d.elements[0].level == 1
     assert d.elements[1].heading_path == ["Big Heading"]
@@ -63,10 +104,19 @@ def test():
     pg = toc.new_page()
     for i, w in enumerate(["Highlights", "03", "Financial", "Summary", "04", "Operational"] * 8):
         pg.insert_text((72, 60 + i * 14), w)
-    assert P.profile(pg)["nonword"] == 0
+    assert profile.profile(pg)["nonword"] == 0
+
+    # a pie chart drawn with vector paths (no image) is found; a page frame alone is not a figure
+    pie = pymupdf.open().new_page()
+    pie.draw_rect(pie.rect + (36, 36, -36, -36))
+    assert profile.profile(pie)["vector_figs"] == 0
+    c, start = pymupdf.Point(250, 360), pymupdf.Point(350, 360)
+    for a in (90, 120, 80, 70):
+        start = pie.draw_sector(c, start, a, fill=(1, 0, 0))
+    assert profile.profile(pie)["vector_figs"] == 1
 
     # markdown input keeps heading levels
-    md = P.parse(tmp / "a.md")
+    md = ingest.parse(tmp / "a.md")
     assert [e.element_type for e in md.elements] == ["heading", "paragraph"]
     print("all checks passed")
 

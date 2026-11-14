@@ -1,3 +1,6 @@
 pymupdf==2.1
 pydantic==2.14.3
 docling[ocrmac]==2.148.0  # ocrmac = Apple Vision OCR on macOS; drop the extra on Linux (falls back to EasyOCR)
+transformers==5.22.2  # PP-DocLayoutV3 layout model (needs >= the version that added it)
+torch==2.15.0
+pillow==13.0.0
