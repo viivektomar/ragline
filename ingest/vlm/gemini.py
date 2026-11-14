@@ -1,24 +1,28 @@
-"""Gemini REST client: image -> text, rate limited, retried, cached on disk."""
+"""Gemini via LangChain: image -> text, rate limited, retried, cached on disk."""
 import base64
 import hashlib
 import io
 import json
+import logging
 import os
-import threading
 import time
-import urllib.error
-import urllib.request
+from functools import lru_cache
 from pathlib import Path
 
+from langchain_core.messages import HumanMessage
+from langchain_core.rate_limiters import InMemoryRateLimiter
+from langchain_google_genai import ChatGoogleGenerativeAI
 from PIL import Image
 
 from .prompts import PROMPT, PROMPT_VERSION
 
+log = logging.getLogger(__name__)
+
 MODEL = os.environ.get("VLM_MODEL", "gemini-3.5-flash-lite")
 RPM = int(os.environ.get("VLM_RPM", "30"))  # requests/minute we allow ourselves; keep below the key's quota
 MAX_SIDE = 2048  # larger images get resized by the API anyway; sending them only slows the upload
-URL = "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent"
-RETRY_CODES = (429, 500, 503)  # rate limited / server busy: wait and retry; anything else is a real error
+# one limiter shared by every thread, so we stay under RPM instead of hitting 429s and backing off
+LIMITER = InMemoryRateLimiter(requests_per_second=RPM / 60, max_bucket_size=1)
 
 
 def to_vlm_jpeg(path: Path) -> bytes:
@@ -40,42 +44,25 @@ def to_vlm_jpeg(path: Path) -> bytes:
     return buf.getvalue()
 
 
-_slot_lock, _next_slot = threading.Lock(), [0.0]
-
-
-def wait_turn():
-    """Space requests 60/RPM seconds apart across all threads, so we don't hit the rate limit in the first place."""
-    with _slot_lock:
-        now = time.monotonic()
-        start = max(now, _next_slot[0])
-        _next_slot[0] = start + 60 / RPM
-    time.sleep(max(0.0, start - now))
+@lru_cache
+def llm(key: str) -> ChatGoogleGenerativeAI:
+    # max_retries: rate limited / server busy / dropped connection are retried with backoff by the client
+    return ChatGoogleGenerativeAI(model=MODEL, google_api_key=key, temperature=0, max_retries=5, timeout=120,
+                                  rate_limiter=LIMITER)
 
 
 def transcribe(jpeg: bytes, key: str, prompt: str = PROMPT) -> dict:
-    body = json.dumps({
-        "contents": [{"parts": [{"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(jpeg).decode()}},
-                                {"text": prompt}]}],
-        "generationConfig": {"temperature": 0},
-    }).encode()
-    for attempt in range(5):
-        wait_turn()
-        req = urllib.request.Request(URL.format(MODEL), body, {"x-goog-api-key": key, "Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(req, timeout=120) as r:
-                res = json.load(r)
-            cand = (res.get("candidates") or [{}])[0]
-            parts = cand.get("content", {}).get("parts") or []  # no parts: blank image, or blocked (finishReason says which)
-            return {"text": "".join(p.get("text", "") for p in parts).strip(), "finish": cand.get("finishReason"),
-                    "usage": res.get("usageMetadata", {})}
-        except urllib.error.HTTPError as e:
-            if e.code not in RETRY_CODES:
-                raise
-            delay = float(e.headers.get("Retry-After") or 5 * 2**attempt)
-        except (TimeoutError, ConnectionError, urllib.error.URLError):  # ConnectionError: reset / remote disconnected
-            delay = 5 * 2**attempt
-        time.sleep(delay)
-    raise RuntimeError(f"{MODEL}: no answer after 5 attempts")
+    msg = HumanMessage(content=[
+        {"type": "image_url", "image_url": f"data:image/jpeg;base64,{base64.b64encode(jpeg).decode()}"},
+        {"type": "text", "text": prompt},
+    ])
+    t = time.perf_counter()
+    res = llm(key).invoke([msg])
+    usage = dict(res.usage_metadata or {})  # input_tokens / output_tokens / total_tokens
+    finish = res.response_metadata.get("finish_reason")  # no text: blank image, or blocked (this says which)
+    log.debug("%s %.1fs finish=%s in=%s out=%s", MODEL, time.perf_counter() - t, finish,
+              usage.get("input_tokens"), usage.get("output_tokens"))
+    return {"text": res.text.strip(), "finish": finish, "usage": usage}
 
 
 def cached_transcribe(png: Path, key: str, cache_dir: Path, prompt: str = PROMPT) -> dict:
@@ -83,6 +70,7 @@ def cached_transcribe(png: Path, key: str, cache_dir: Path, prompt: str = PROMPT
     tag = f"|{MODEL}|{PROMPT_VERSION}" + ("" if prompt == PROMPT else "|" + hashlib.sha256(prompt.encode()).hexdigest()[:12])
     f = cache_dir / (hashlib.sha256(jpeg + tag.encode()).hexdigest() + ".json")
     if f.exists():  # also dedupes: the same logo on 40 pages is described once
+        log.debug("cache hit %s", png.name)
         return {**json.loads(f.read_text()), "cached": True}
     got = transcribe(jpeg, key, prompt)
     f.write_text(json.dumps(got))

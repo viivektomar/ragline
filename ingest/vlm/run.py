@@ -1,4 +1,6 @@
 """Second pass over a parse output folder: every flagged page/region and every figure crop -> Gemini -> written back."""
+import logging
+import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -9,6 +11,8 @@ from ..models import ParsedDocument
 from .apply import apply_figure, apply_page, apply_region
 from .gemini import MODEL, RPM, cached_transcribe
 from .prompts import FIGURE_PROMPT
+
+log = logging.getLogger(__name__)
 
 
 def run_vlm(out: Path, key: str, keep=lambda stem: True, limit: int | None = None):
@@ -28,7 +32,9 @@ def run_vlm(out: Path, key: str, keep=lambda stem: True, limit: int | None = Non
         jobs += [(f, ("fig", e.id), out / e.meta["image_ref"]) for e in doc.elements
                  if e.element_type == "figure" and e.meta.get("image_ref") and not e.meta.get("vlm_check")]
     jobs = jobs[:limit] if limit else jobs
-    print(f"{len(jobs)} VLM jobs, model={MODEL}, {RPM}/min, {WORKERS} threads", flush=True)
+    log.info("VLM: %d jobs (%s), model=%s, %d/min, %d threads", len(jobs), dict(Counter(j[1][0] for j in jobs)),
+             MODEL, RPM, WORKERS)
+    t0 = time.perf_counter()
 
     def work(job):
         try:
@@ -47,9 +53,11 @@ def run_vlm(out: Path, key: str, keep=lambda stem: True, limit: int | None = Non
         for (f, (kind, ref), _), got, err in ex.map(work, jobs):
             if err:
                 stats["failed"] += 1
-                print(f"  FAIL {f.stem} {kind} {ref}: {err}", flush=True)
+                log.error("VLM failed %s %s %s: %s", f.stem, kind, ref, err)
                 continue
             stats["cached" if got.get("cached") else "called"] += 1
+            log.info("VLM %s %s %s: %s, finish=%s, %d chars", f.stem, kind, ref, "cached" if got.get("cached") else "called",
+                     got.get("finish"), len(got["text"]))
             tokens.update({k: v for k, v in got.get("usage", {}).items() if isinstance(v, int)} if not got.get("cached") else {})
             doc = docs[f]
             if kind == "page":
@@ -64,5 +72,7 @@ def run_vlm(out: Path, key: str, keep=lambda stem: True, limit: int | None = Non
         doc.markdown = to_markdown(doc.elements)
         f.write_text(doc.model_dump_json(indent=2, exclude={"markdown"}))
         f.with_suffix(".md").write_text(doc.markdown)
-    print(f"done: {dict(stats)}  tokens in={tokens['promptTokenCount']} out={tokens['candidatesTokenCount']}")
+        log.debug("wrote %s and .md", f)
+    log.info("VLM done in %.1fs: %s, tokens in=%d out=%d", time.perf_counter() - t0, dict(stats),
+             tokens["input_tokens"], tokens["output_tokens"])
 

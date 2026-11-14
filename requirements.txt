@@ -7,3 +7,4 @@ pillow==13.0.0
 fastapi==0.162.7  # api.py
 uvicorn==0.54.0
 python-multipart==0.0.33  # file uploads in FastAPI
+langchain-google-genai==4.5.0  # Gemini VLM calls (ingest/vlm/gemini.py)

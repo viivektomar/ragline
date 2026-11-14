@@ -12,6 +12,7 @@ import argparse
 import os
 from pathlib import Path
 
+from ingest.log import setup_logging
 from ingest.vlm.run import run_vlm
 
 
@@ -21,6 +22,7 @@ def main():
     ap.add_argument("--only", help="process only docs whose name contains this")
     ap.add_argument("--limit", type=int, help="max VLM calls this run (cost guard)")
     a = ap.parse_args()
+    setup_logging()
     key = os.environ.get("GEMINI_API_KEY") or ap.error("set GEMINI_API_KEY")
     run_vlm(a.out, key, lambda stem: not a.only or a.only in stem, a.limit)
 

@@ -1,5 +1,14 @@
 """Every tunable number and route table in one place. Tune on the corpus; these are starting points, not truths."""
+import os
 from pathlib import Path
+
+# secrets from Project-2/.env (git-ignored); a variable already set in the shell wins
+_env = Path(__file__).parent.parent / ".env"
+if _env.exists():
+    for line in _env.read_text().splitlines():
+        k, sep, v = line.partition("=")
+        if sep and not k.strip().startswith("#"):
+            os.environ.setdefault(k.strip(), v.strip().strip("\"'"))
 
 PIPELINE_VERSION = "0.2.0"
 

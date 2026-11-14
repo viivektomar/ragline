@@ -1,4 +1,5 @@
 """PDF orchestration: profile -> route each page -> parse in batches -> gate -> retry / escalate -> merge."""
+import logging
 import re
 from collections import Counter
 from itertools import groupby
@@ -13,6 +14,8 @@ from .parsers.pymupdf_parser import parse_pymupdf
 from .profile import heading_sizes, profile, route
 from .retry import with_retry
 from .text_checks import garbage_ratio, is_junk, nonword_ratio
+
+log = logging.getLogger(__name__)
 
 
 def gate(raws: list[dict], prof: dict) -> list[str]:
@@ -59,6 +62,9 @@ def parse_pdf(path: Path, max_pages: int | None, assets: Path | None = None):
     report = {p: {"page": p, "planned": route(profiles[p - 1]), **{k: v for k, v in profiles[p - 1].items() if k not in ("sizes", "block_sizes")}}
               for p in range(1, n + 1)}
     results = {}
+    for p, rep in report.items():
+        log.debug("page %d -> %s  %s", p, rep["planned"], {k: v for k, v in rep.items() if k not in ("page", "planned")})
+    log.info("%s: %d/%d pages, planned routes %s", path.name, n, len(pdf), dict(Counter(r["planned"] for r in report.values())))
 
     def parse_route(pages, r):
         if r == "pymupdf":
@@ -71,6 +77,7 @@ def parse_pdf(path: Path, max_pages: int | None, assets: Path | None = None):
         try:
             out, infos = parse_route(pages, r)
         except Exception as e:  # parse failed after retries: escalate the batch
+            log.warning("pages %s: %s failed (%r) -> %s", pages, r, e, ON_ERROR.get(r, "give up"), exc_info=log.isEnabledFor(logging.DEBUG))
             for p in pages:
                 report[p].setdefault("errors", []).append(f"{r}: {e!r}"[:300])
             if r in ON_ERROR:
@@ -79,12 +86,14 @@ def parse_pdf(path: Path, max_pages: int | None, assets: Path | None = None):
                 for p in pages:
                     results[p] = []
                     report[p].update(used=None, quality=["parse_failed"])
+                log.error("pages %s: every parser failed, left empty", pages)
             return
         redo = []
         for p in pages:
             fails, used, prof = gate(out[p], profiles[p - 1]), r, profiles[p - 1]
             if fails and r in ON_GATE_FAIL:
                 report[p].setdefault("gate_failed", []).append(f"{r}: {','.join(fails)}")
+                log.info("page %d: %s failed gate %s -> %s", p, r, fails, ON_GATE_FAIL[r])
                 redo.append(p)
                 continue
             if fails and r != "pymupdf" and route(prof) not in OCR_ROUTES:
@@ -92,9 +101,12 @@ def parse_pdf(path: Path, max_pages: int | None, assets: Path | None = None):
                 report[p].setdefault("gate_failed", []).append(f"{r}: {','.join(fails)}")
                 out[p] = parse_pymupdf(pdf, [p], levels, assets)[p]
                 fails, used = gate(out[p], prof), "pymupdf"
+                log.info("page %d: %s empty, fell back to text layer (quality %s)", p, r, fails or "ok")
             results[p] = out[p]
             report[p].update(used=used, quality=fails or ["ok"], tables=sum(x["type"] == "table" for x in out[p]),
                              **infos.get(p, {}))
+            log.debug("page %d done: used=%s quality=%s, %d blocks, needs_vlm=%s", p, used, report[p]["quality"],
+                      len(out[p]), report[p].get("needs_vlm"))
         for batch in contiguous(redo):
             run(batch, ON_GATE_FAIL[r])
 
@@ -105,6 +117,8 @@ def parse_pdf(path: Path, max_pages: int | None, assets: Path | None = None):
 
     pages, repeated = drop_repeating([(p, results[p]) for p in range(1, n + 1)],
                                      {p: pdf[p - 1].rect.height for p in range(1, n + 1)})
+    if repeated:
+        log.debug("dropped running headers/footers: %s", repeated)
     meta = {k: v for k, v in pdf.metadata.items() if v}
     meta.update(page_count=len(pdf), pages_parsed=n, dropped_repeating=repeated, pages=[report[p] for p in range(1, n + 1)])
     return pages, meta, meta.get("title")

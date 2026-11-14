@@ -42,13 +42,13 @@ flowchart TD
 | `ingest/parsers/` | `pymupdf_parser`, `layout_parser`, `docling_parser`, `text_parser` |
 | `ingest/pdf.py` | PDF flow: batches, quality gate, retry, escalation |
 | `ingest/assemble.py`, `document.py` | elements + Markdown; `parse()` entry point |
-| `ingest/vlm/` | `prompts.py`, `gemini.py` (calls + cache), `apply.py`, `run.py` |
+| `ingest/vlm/` | `prompts.py`, `gemini.py` (LangChain `ChatGoogleGenerativeAI` + cache), `apply.py`, `run.py` |
 
 ## Run
 
 ```bash
 pip install -r requirements.txt
-export GEMINI_API_KEY=...          # optional: without it the VLM step is skipped
+echo "GEMINI_API_KEY=..." > .env    # optional, git-ignored: without it the VLM step is skipped
 
 python pipeline.py corpus/ out/    # CLI
 uvicorn api:app --port 8000        # API, docs at http://localhost:8000/docs
@@ -56,3 +56,5 @@ curl -F file=@report.pdf http://localhost:8000/parse
 
 python test_pipeline.py            # tests
 ```
+
+Logs: console at `LOG_LEVEL` (default INFO); `logs/ingest.log` always gets DEBUG (per-page route, gate failures, retries, every VLM call with tokens).
