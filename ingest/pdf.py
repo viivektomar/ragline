@@ -13,6 +13,7 @@ from .parsers.layout_parser import parse_layout
 from .parsers.pymupdf_parser import parse_pymupdf
 from .profile import heading_sizes, profile, route
 from .retry import with_retry
+from .sniff import BadFile
 from .text_checks import garbage_ratio, is_junk, nonword_ratio
 
 log = logging.getLogger(__name__)
@@ -55,7 +56,16 @@ def drop_repeating(pages: list[tuple[int, list[dict]]], heights: dict[int, float
 
 
 def parse_pdf(path: Path, max_pages: int | None, assets: Path | None = None):
-    pdf = pymupdf.open(path)
+    try:
+        pdf = pymupdf.open(path)
+    except Exception:  # FileDataError and friends: no readable xref, nothing MuPDF could repair
+        raise BadFile("corrupted PDF: it can't be opened") from None
+    if pdf.needs_pass:  # owner-only passwords (print/copy locks) open without one and parse normally
+        raise BadFile("password-protected PDF: remove the password and upload it again")
+    if not len(pdf):
+        raise BadFile("PDF has no pages")
+    if pdf.is_repaired:  # damaged but opened: pages may be missing, the metadata says so
+        log.warning("%s: damaged PDF, repaired on open", path.name)
     n = min(len(pdf), max_pages or len(pdf))
     profiles = [profile(pdf[i]) for i in range(n)]
     levels = heading_sizes(profiles)
@@ -120,5 +130,5 @@ def parse_pdf(path: Path, max_pages: int | None, assets: Path | None = None):
     if repeated:
         log.debug("dropped running headers/footers: %s", repeated)
     meta = {k: v for k, v in pdf.metadata.items() if v}
-    meta.update(page_count=len(pdf), pages_parsed=n, dropped_repeating=repeated, pages=[report[p] for p in range(1, n + 1)])
+    meta.update(page_count=len(pdf), pages_parsed=n, repaired=pdf.is_repaired, dropped_repeating=repeated, pages=[report[p] for p in range(1, n + 1)])
     return pages, meta, meta.get("title")

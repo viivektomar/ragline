@@ -21,6 +21,7 @@ from pathlib import Path
 
 from ingest import parse
 from ingest.log import setup_logging
+from ingest.sniff import BadFile
 from ingest.vlm.run import run_vlm
 
 log = logging.getLogger("pipeline")
@@ -44,6 +45,9 @@ def main():
         t = time.perf_counter()
         try:
             doc = parse(f, a.max_pages, a.out / f"{f.stem}_assets")
+        except BadFile as e:  # expected, no traceback needed
+            log.error("SKIP %s: %s", f.name, e)
+            continue
         except Exception as e:  # one bad file must not stop the batch
             log.exception("FAIL %s: %r", f.name, e)  # with traceback, in the log file
             continue

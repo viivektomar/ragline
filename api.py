@@ -14,6 +14,7 @@ from fastapi import FastAPI, HTTPException, UploadFile
 
 from ingest import ParsedDocument, parse
 from ingest.log import setup_logging
+from ingest.sniff import BadFile
 from ingest.vlm.run import run_vlm
 
 OUT = Path(os.environ.get("INGEST_OUT", "out"))
@@ -43,6 +44,9 @@ def parse_upload(file: UploadFile, max_pages: int | None = None):
         src.write_bytes(data)
         try:
             doc = parse(src, max_pages, OUT / f"{stem}_assets")
+        except BadFile as e:
+            log.warning("rejected %s: %s", name, e)
+            raise HTTPException(422, str(e))
         except Exception as e:
             log.exception("could not parse %s", name)
             raise HTTPException(422, f"could not parse: {e!r}"[:300])

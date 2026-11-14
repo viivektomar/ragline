@@ -25,6 +25,23 @@ def test():
     (tmp / "a.md").write_text("# Title\n\nhello")
     assert sniff.sniff(tmp / "a.md") == "text/markdown"
 
+    # bad files are rejected up front with a message for the user, not a parser traceback
+    def rejected(path):
+        try:
+            ingest.parse(path)
+        except sniff.BadFile as e:
+            return str(e)
+    (tmp / "empty.pdf").write_bytes(b"")
+    (tmp / "broken.pdf").write_bytes(b"%PDF-1.7\n garbage")
+    (tmp / "broken.docx").write_bytes(b"PK\x03\x04 not really a zip")
+    (tmp / "locked.docx").write_bytes(sniff.OLE + bytes(600))
+    doc.save(tmp / "locked.pdf", encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="u", owner_pw="o")
+    for name, msg in [("empty.pdf", "empty"), ("broken.pdf", "corrupted PDF"), ("broken.docx", "corrupted"),
+                      ("locked.docx", "password-protected"), ("locked.pdf", "password-protected PDF")]:
+        assert msg in (rejected(tmp / name) or ""), name
+    doc.save(tmp / "owner_lock.pdf", encryption=pymupdf.PDF_ENCRYPT_AES_256, owner_pw="o", permissions=0)
+    assert ingest.parse(tmp / "owner_lock.pdf").elements  # print/copy lock only: opens without a password
+
     # garbage + gate
     assert text_checks.garbage_ratio("normal text") == 0
     assert text_checks.garbage_ratio("��ab") == 0.5
