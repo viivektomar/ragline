@@ -128,14 +128,14 @@ def chunk(doc: ParsedDocument, ingested_at: str | None = None) -> list[Document]
 
     def make(group, chunk_id, parent_id, level, index):
         els = list({id(e): e for u in group for e in u[1]}.values())  # dedupe, keep order
-        text = SEP.join(u[0] for u in group)
         path = _path(els)
-        embed = " > ".join(path) + SEP + text if path else text
+        # heading path in the text itself: a split table / a section's 2nd parent still says where it belongs
+        text = SEP.join(([" > ".join(path)] if path else []) + [u[0] for u in group])
         pages = [p for e in els if (p := e.meta.get("page") or (e.bbox and e.bbox.page_no))]
         return Document(id=chunk_id, page_content=text, metadata={
             **base, "chunk_id": chunk_id, "parent_id": parent_id, "level": level, "chunk_index": index,
             "chunk_strategy": group[0][2],  # _pack never mixes: a split piece is always alone in its group
-            "embed_text": embed, "content_hash": hashlib.sha256(embed.encode()).hexdigest(),
+            "embed_text": text, "content_hash": hashlib.sha256(text.encode()).hexdigest(),
             "token_count": ntok(text), "heading_path": path, "heading_level": len(path) or None,
             "page": min(pages, default=None), "page_end": max(pages, default=None), "bbox": _boxes(els),
             "element_ids": [e.id for e in els], "element_types": list(dict.fromkeys(e.element_type for e in els)),
@@ -144,10 +144,14 @@ def chunk(doc: ParsedDocument, ingested_at: str | None = None) -> list[Document]
     units = [(t, [e], "structural") for e in doc.elements if (t := render(e).strip())]
     parents, children = [], []
     for section in _sections(units):
-        for pgroup in _pack([p for u in section for p in _split(u, PARENT_TOKENS)], PARENT_TOKENS):
+        # leave room for the heading-path line make() puts on top (longest path in the section)
+        # ponytail: capped at a quarter of a child; a deeper path would push a child over CHILD_TOKENS
+        head = min(max(ntok(" > ".join(_path([e])) + SEP) for u in section for e in u[1]), CHILD_TOKENS // 4)
+        psize, csize = PARENT_TOKENS - head, CHILD_TOKENS - head
+        for pgroup in _pack([p for u in section for p in _split(u, psize)], psize):
             pid = f"{doc.doc_id[:12]}-s{len(parents)}"
             parents.append(make(pgroup, pid, None, "parent", len(parents)))
-            cgroups = _pack([c for u in pgroup for c in _split(u, CHILD_TOKENS)], CHILD_TOKENS)
+            cgroups = _pack([c for u in pgroup for c in _split(u, csize)], csize)
             # a heading left alone before a split element is no use as a child: it's already in the parent
             # text and in the next children's embed_text (heading path)
             cgroups = [g for g in cgroups if len(cgroups) == 1 or any(u[1][0].element_type not in HEADINGS for u in g)]

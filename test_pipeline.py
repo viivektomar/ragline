@@ -168,7 +168,7 @@ def test():
     kids = [d for d in chunks if d.metadata["level"] == "child"]
     assert [p.metadata["heading_path"] for p in parents.values()] == [["Report", "1 Intro"], ["Report", "2 Big"],
                                                                       ["Report", "4 End"]], parents
-    assert parents["dddddddddddd-s0"].page_content.startswith("# Report\n\n## 1 Intro")  # title merged in
+    assert parents["dddddddddddd-s0"].page_content.startswith("Report > 1 Intro\n\n# Report\n\n## 1 Intro")  # title merged in
     assert all(ntok(k.page_content) <= C.CHILD_TOKENS for k in kids)
     assert all(ntok(p.page_content) <= C.PARENT_TOKENS for p in parents.values())
     for k in kids:  # every child points at a real parent and only holds that parent's elements
@@ -176,7 +176,7 @@ def test():
     strat = {k.metadata["chunk_strategy"] for k in kids}
     assert strat == {"structural", "recursive", "table_rows"}, strat
     rows = [k for k in kids if k.metadata["chunk_strategy"] == "table_rows"]
-    assert len(rows) > 1 and all(k.page_content.startswith("| name | qty |\n|---|---|\n") for k in rows)
+    assert len(rows) > 1 and all(k.page_content.startswith("Report > 3 Table\n\n| name | qty |\n|---|---|\n") for k in rows)
     k0 = kids[0].metadata
     assert k0["acl"] == ["hr"] and k0["source_id"] == "dms/42" and k0["doc_id"] == "d" * 64
     assert k0["page"] == k0["page_end"] == 1 and k0["bbox"][0]["page_no"] == 1 and k0["bbox"][0]["x0"] == 10

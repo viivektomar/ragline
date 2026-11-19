@@ -54,4 +54,4 @@ PARENT_TOKENS = 2000  # parent = heading section, packed up to this; what the LL
 CHILD_TOKENS = 300  # child = what gets embedded and searched
 CHILD_OVERLAP = 40  # only inside an element that is recursively split
 CHUNK_MIN_TOKENS = 50  # a smaller section (e.g. a heading right before a subheading) merges into the next one
-CHUNKER_VERSION = "1"  # bump when chunking logic or sizes change
+CHUNKER_VERSION = "2"  # bump when chunking logic or sizes change
