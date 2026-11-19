@@ -1,0 +1,5 @@
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.20.2
+    ports: ["6333:6333", "6334:6334"]  # REST (+ dashboard at /dashboard), gRPC
+    volumes: ["./qdrant_storage:/qdrant/storage"]

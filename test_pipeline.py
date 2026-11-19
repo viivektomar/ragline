@@ -188,6 +188,39 @@ def test():
     old, new = ({d.metadata["content_hash"] for d in c if d.metadata["level"] == "child"} for c in (chunks, edited))
     assert len(old - new) == len(new - old) == 1  # one edited paragraph -> one child to re-embed
 
+    # store: in-process Qdrant + temp SQLite, fake dense vectors (no Gemini); bm25 is the real local model
+    from ingest import store
+    from ingest.store import docstore, embed, vectorstore
+    vectorstore.QDRANT_URL, docstore.PARENT_DB = ":memory:", tmp / "parents.db"
+    calls = []
+
+    def fake_dense(texts, task="RETRIEVAL_DOCUMENT"):
+        calls.append(len(texts))
+        vs = [[0.0] * C.EMBED_DIM for _ in texts]
+        for v, t in zip(vs, texts):
+            for w in t.lower().split():
+                v[hash(w) % C.EMBED_DIM] += 1
+        return vs
+    embed.dense = fake_dense
+    count = lambda: (vectorstore.client().count(vectorstore.TARGET).count, docstore.count())
+    store.index(chunks)
+    assert calls == [len(kids)] and count() == (len(kids), len(parents))
+    hits = store.search("name qty", ["hr"])
+    assert hits[0].metadata["heading_path"] == ["Report", "4 End"] and "| name | qty |" in hits[0].page_content
+    assert store.search("name qty", ["finance"]) == store.search("name qty", []) == []  # ACL: no shared group, nothing
+    assert store.search("name qty", ["hr"], where={"source_id": "other"}) == []
+    calls.clear()
+    store.index(edited)  # same version id, one paragraph edited: one child embedded, the rest reuse their vectors
+    assert calls == [1] and count() == (len(kids), len(parents))
+    v2 = mkdoc(intro.replace("goals", "aims"))
+    v2.doc_id = "e" * 64  # new file version: new chunk ids; old version's chunks are deleted after the new are in
+    calls.clear()
+    store.index(chunk(v2, ingested_at="t"))
+    assert calls == [0] and count() == (len(kids), len(parents))  # same text -> every vector reused
+    assert {r[0] for r in docstore.db().execute("SELECT doc_id FROM parents")} == {"e" * 64}
+    store.delete("dms/42")
+    assert count() == (0, 0)
+
     # API: upload -> parsed doc + files on disk; a "../" filename can't escape the output dir
     import os
     from fastapi.testclient import TestClient

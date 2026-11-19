@@ -1,0 +1,67 @@
+"""Fourth pass: chunks -> Qdrant (children, dense + bm25 vectors) and SQLite (parents). Then hybrid search.
+
+This file is only the order of operations; each store lives in its own module:
+    embed.py        text -> dense (Gemini) and sparse (BM25) vectors
+    vectorstore.py  Qdrant: children, filters, hybrid query
+    docstore.py     SQLite: parents
+
+Update = put the new chunks in, then prune the ones the new version doesn't have, so search never sees a gap.
+A child whose content_hash is already stored keeps its vectors instead of being embedded again.
+"""
+import json
+import logging
+
+from langchain_core.documents import Document
+
+from . import docstore, embed, vectorstore
+
+log = logging.getLogger(__name__)
+switch = vectorstore.switch
+
+
+def index(chunks: list[Document]):
+    """All chunks of one document version (output of chunk()). Re-indexing replaces that source_id's old chunks."""
+    if not chunks:
+        return  # nothing readable in the doc
+    vectorstore.ensure()
+    source_id = chunks[0].metadata["source_id"]
+    parents = [d for d in chunks if d.metadata["level"] == "parent"]
+    children = [d for d in chunks if d.metadata["level"] == "child"]
+
+    vectors = vectorstore.stored_vectors(source_id)
+    new = [d for d in children if d.metadata["content_hash"] not in vectors]
+    texts = [d.metadata["embed_text"] for d in new]
+    for d, dense, sparse in zip(new, embed.dense(texts), embed.sparse(texts)):
+        vectors[d.metadata["content_hash"]] = {"dense": dense, "bm25": sparse}
+
+    docstore.put(parents)  # parents first: a child that's searchable must always find its parent
+    vectorstore.upsert(children, vectors)
+    vectorstore.prune(source_id, [d.id for d in children])  # children before parents, the reverse of insert
+    docstore.prune(source_id, [d.id for d in parents])
+    log.info("indexed %s: %d parents, %d children (%d embedded, %d reused)", source_id, len(parents), len(children),
+             len(new), len(children) - len(new))
+
+
+def delete(source_id: str):
+    """The source document is gone: children leave the index first, then parents."""
+    vectorstore.delete(source_id)
+    docstore.delete(source_id)
+    log.info("deleted %s", source_id)
+
+
+def search(query: str, groups: list[str], k: int = 5, where: dict | None = None) -> list[Document]:
+    """Top k parents for query, only from docs whose acl shares a group with `groups`. where: see access_filter()."""
+    if not groups:
+        return []  # deny by default: no groups, no documents
+    parent_ids = vectorstore.hybrid(embed.dense([query], "RETRIEVAL_QUERY")[0], embed.sparse_query(query),
+                                    vectorstore.access_filter(groups, where))[:k]
+    found = docstore.get(parent_ids)
+    # second ACL check on the parent itself: cheap, and this is the security boundary
+    return [found[i] for i in parent_ids if i in found and set(found[i].metadata["acl"]) & set(groups)]
+
+
+def index_dir(out, keep=lambda stem: True):
+    """out/<doc>.chunks.jsonl -> index(), one document at a time."""
+    for f in sorted(out.glob("*.chunks.jsonl")):
+        if keep(f.name.removesuffix(".chunks.jsonl")):
+            index([Document(**json.loads(line)) for line in f.read_text().splitlines()])

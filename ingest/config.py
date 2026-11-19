@@ -55,3 +55,14 @@ CHILD_TOKENS = 300  # child = what gets embedded and searched
 CHILD_OVERLAP = 40  # only inside an element that is recursively split
 CHUNK_MIN_TOKENS = 50  # a smaller section (e.g. a heading right before a subheading) merges into the next one
 CHUNKER_VERSION = "2"  # bump when chunking logic or sizes change
+
+# ---------- vector store (ingest/store.py) ----------
+QDRANT_URL = os.environ.get("QDRANT_URL", "http://localhost:6333")  # ":memory:" = in-process, for tests
+COLLECTION = "chunks"  # an alias: search reads it, writes go to f"{COLLECTION}_v{EMBED_VERSION}"
+EMBED_MODEL = "gemini-embedding-001"
+EMBED_DIM = 768  # Matryoshka: 768 keeps nearly all of 3072's quality at 1/4 the memory
+EMBED_VERSION = "1"  # bump when EMBED_MODEL / EMBED_DIM change -> new collection, re-index, `store.py switch`
+EMBED_RPM = int(os.environ.get("EMBED_RPM", "60"))  # embedding requests/minute (100 texts each); below the key's quota
+SPARSE_MODEL = "Qdrant/bm25"  # term frequencies only; Qdrant applies IDF itself (Modifier.IDF), so it stays current
+FETCH_K = 40  # candidates per vector (dense, bm25) before RRF fusion
+PARENT_DB = Path(os.environ.get("PARENT_DB", "store/parents.db"))
