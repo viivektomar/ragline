@@ -136,6 +136,58 @@ def test():
     md = ingest.parse(tmp / "a.md")
     assert [e.element_type for e in md.elements] == ["heading", "paragraph"]
 
+    # chunking: sections at headings, parents -> children, oversized elements split, metadata carried
+    from ingest.chunk import chunk, ntok
+    from ingest.models import BBox, Element, ParsedDocument
+
+    def el(i, t, text, page, path=(), level=None):
+        box = BBox(page_no=page, coordinates={"x0": 10 + i, "y0": 20, "x1": 100 + i, "y1": 50 + i})
+        return Element(id=f"e{i}", element_type=t, text=text, level=level, heading_path=list(path), bbox=box,
+                       meta={"page": page})
+
+    table = "| name | qty |\n|---|---|\n" + "\n".join(f"| item number {i} with a long name | {i} |" for i in range(80))
+
+    def mkdoc(intro):
+        return ParsedDocument(doc_id="d" * 64, source="r.pdf", mime_type="application/pdf", title="Report",
+                              metadata={"acl": ["hr"], "source_id": "dms/42"}, elements=[
+            el(0, "title", "Report", 1, level=1),  # heading-only section: merges into the next one
+            el(1, "heading", "1 Intro", 1, ["Report"], 2),
+            el(2, "paragraph", intro, 1, ["Report", "1 Intro"]),
+            el(3, "paragraph", "Second intro paragraph about other things. " * 8, 1, ["Report", "1 Intro"]),
+            el(4, "heading", "2 Big", 2, ["Report"], 2),
+            el(5, "paragraph", "lorem ipsum dolor sit amet. " * 150, 2, ["Report", "2 Big"]),
+            el(6, "heading", "3 Table", 3, ["Report"], 2),
+            el(7, "table", table, 3, ["Report", "3 Table"]),
+            el(8, "heading", "4 End", 4, ["Report"], 2),  # small last section: merges into the previous one
+            el(9, "paragraph", "bye", 4, ["Report", "4 End"]),
+        ])
+
+    intro = "The intro explains the goals of the report in plain words. " * 4
+    chunks = chunk(mkdoc(intro), ingested_at="t")
+    parents = {d.id: d for d in chunks if d.metadata["level"] == "parent"}
+    kids = [d for d in chunks if d.metadata["level"] == "child"]
+    assert [p.metadata["heading_path"] for p in parents.values()] == [["Report", "1 Intro"], ["Report", "2 Big"],
+                                                                      ["Report", "4 End"]], parents
+    assert parents["dddddddddddd-s0"].page_content.startswith("# Report\n\n## 1 Intro")  # title merged in
+    assert all(ntok(k.page_content) <= C.CHILD_TOKENS for k in kids)
+    assert all(ntok(p.page_content) <= C.PARENT_TOKENS for p in parents.values())
+    for k in kids:  # every child points at a real parent and only holds that parent's elements
+        assert set(k.metadata["element_ids"]) <= set(parents[k.metadata["parent_id"]].metadata["element_ids"])
+    strat = {k.metadata["chunk_strategy"] for k in kids}
+    assert strat == {"structural", "recursive", "table_rows"}, strat
+    rows = [k for k in kids if k.metadata["chunk_strategy"] == "table_rows"]
+    assert len(rows) > 1 and all(k.page_content.startswith("| name | qty |\n|---|---|\n") for k in rows)
+    k0 = kids[0].metadata
+    assert k0["acl"] == ["hr"] and k0["source_id"] == "dms/42" and k0["doc_id"] == "d" * 64
+    assert k0["page"] == k0["page_end"] == 1 and k0["bbox"][0]["page_no"] == 1 and k0["bbox"][0]["x0"] == 10
+    assert k0["embed_text"].startswith("Report > 1 Intro\n\n") and k0["chunker_version"] == C.CHUNKER_VERSION
+    last = list(parents.values())[-1].metadata  # 3 Table + 4 End merged: spans pages 3-4, one box per page
+    assert (last["page"], last["page_end"]) == (3, 4) and [b["page_no"] for b in last["bbox"]] == [3, 4]
+    assert [d.id for d in chunk(mkdoc(intro), ingested_at="t")] == [d.id for d in chunks]  # deterministic ids
+    edited = chunk(mkdoc(intro.replace("goals", "aims")), ingested_at="t")
+    old, new = ({d.metadata["content_hash"] for d in c if d.metadata["level"] == "child"} for c in (chunks, edited))
+    assert len(old - new) == len(new - old) == 1  # one edited paragraph -> one child to re-embed
+
     # API: upload -> parsed doc + files on disk; a "../" filename can't escape the output dir
     import os
     from fastapi.testclient import TestClient
@@ -146,8 +198,11 @@ def test():
     assert r.status_code == 200 and r.json()["elements"][0]["element_type"] == "heading", r.text
     assert (api.OUT / "evil.md").exists() and r.json()["source"] == "evil.md"
     os.environ.pop("GEMINI_API_KEY", None)
-    r = client.post("/parse", files={"file": ("a.md", b"# x")})
+    r = client.post("/parse", files={"file": ("a.md", b"# x")}, data={"acl": "hr, finance"})
     assert r.status_code == 200 and r.json()["metadata"]["vlm"].startswith("skipped")  # no key: parse still works
+    import json
+    line = json.loads((api.OUT / "a.chunks.jsonl").read_text().splitlines()[0])  # chunked even without the VLM
+    assert line["metadata"]["acl"] == ["hr", "finance"] and line["metadata"]["source_id"] == "a.md"
     print("all checks passed")
 
 

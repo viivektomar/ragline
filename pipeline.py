@@ -10,16 +10,19 @@ Errors retry (transient) then escalate to the old Docling parsers. Then the VLM 
 Code: ingest/ (sniff -> profile -> parsers/ -> pdf -> assemble -> document).
 
 Usage: python pipeline.py corpus out [--max-pages N]
-After parsing, figures and flagged text go to Gemini automatically when GEMINI_API_KEY is set.
+After parsing, figures and flagged text go to Gemini automatically when GEMINI_API_KEY is set,
+then every doc is chunked into out/<stem>.chunks.jsonl (see chunk.py). [--acl g1,g2] [--source-id ID]
 """
 import argparse
 import logging
 import os
 import time
 from collections import Counter
+from datetime import UTC, datetime
 from pathlib import Path
 
 from ingest import parse
+from ingest.chunk import chunk_dir
 from ingest.log import setup_logging
 from ingest.sniff import BadFile
 from ingest.vlm.run import run_vlm
@@ -32,7 +35,12 @@ def main():
     ap.add_argument("src", type=Path)
     ap.add_argument("out", type=Path)
     ap.add_argument("--max-pages", type=int)
+    ap.add_argument("--acl", default="", help="comma-separated groups allowed to see these docs; empty = nobody")
+    ap.add_argument("--source-id", help="stable id across file versions (single file only); default: path under src")
     a = ap.parse_args()
+    if a.source_id and a.src.is_dir():
+        ap.error("--source-id names one document; pass a file, not a folder")
+    acl = [g.strip() for g in a.acl.split(",") if g.strip()]
     setup_logging()
     key = os.environ.get("GEMINI_API_KEY")
     if not key:
@@ -51,6 +59,9 @@ def main():
         except Exception as e:  # one bad file must not stop the batch
             log.exception("FAIL %s: %r", f.name, e)  # with traceback, in the log file
             continue
+        # ponytail: the caller sets the ACL; in production it should come from the source system or the caller's auth
+        doc.metadata.update(acl=acl, source_id=a.source_id or str(f.relative_to(a.src) if a.src.is_dir() else f.name),
+                            source_modified_at=datetime.fromtimestamp(f.stat().st_mtime, UTC).isoformat(timespec="seconds"))
         (a.out / f"{f.stem}.json").write_text(doc.model_dump_json(indent=2, exclude={"markdown"}))
         (a.out / f"{f.stem}.md").write_text(doc.markdown)
         parsed.add(f.stem)
@@ -62,6 +73,7 @@ def main():
     log.info("parsed %d/%d files", len(parsed), len(files))
     if key and parsed:
         run_vlm(a.out, key, parsed.__contains__)
+    chunk_dir(a.out, parsed.__contains__)  # after the VLM: chunks include its figure/table text
 
 
 if __name__ == "__main__":

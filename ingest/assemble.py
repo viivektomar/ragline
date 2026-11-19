@@ -26,27 +26,32 @@ def build_elements(doc_id: str, pages: list[tuple[int, list[dict]]], parser_by_p
     return elements
 
 
+def render(e: Element) -> str:
+    """One element as markdown, "" when there is nothing to show. Shared by to_markdown and chunking."""
+    t = e.element_type
+    if t in ("title", "heading"):
+        return "#" * min(e.level or 1, 6) + " " + e.text
+    if t == "list_item":
+        return "- " + BULLET.sub("", e.text, count=1)
+    if t == "figure":
+        if not (e.meta.get("image_ref") or e.text):
+            return ""  # tiny image strip with nothing to show or say: no empty ![figure]() noise
+        md = f"![{e.meta.get('caption') or 'figure'}]({e.meta.get('image_ref', '')})"
+        # what is printed inside the figure: vlm.py's transcription (table as markdown) or OCR words
+        return f"{md}\n\n{e.text}" if e.text else md
+    if t == "code":
+        return f"```\n{e.text}\n```"
+    if t == "formula":
+        return f"$${e.text}$$"
+    return e.text
+
+
 def to_markdown(elements: list[Element]) -> str:
     out, page = [], None
     for e in elements:
         if e.meta.get("page") != page:
             page = e.meta.get("page")
             out.append(f"<!-- page {page} -->")
-        t = e.element_type
-        if t in ("title", "heading"):
-            out.append("#" * min(e.level or 1, 6) + " " + e.text)
-        elif t == "list_item":
-            out.append("- " + BULLET.sub("", e.text, count=1))
-        elif t == "figure":
-            if not (e.meta.get("image_ref") or e.text):
-                continue  # tiny image strip with nothing to show or say: no empty ![figure]() noise
-            out.append(f"![{e.meta.get('caption') or 'figure'}]({e.meta.get('image_ref', '')})")
-            if e.text:  # what is printed inside the figure: vlm.py's transcription (table as markdown) or OCR words
-                out.append(e.text)
-        elif t == "code":
-            out.append(f"```\n{e.text}\n```")
-        elif t == "formula":
-            out.append(f"$${e.text}$$")
-        elif e.text:
-            out.append(e.text)
+        if md := render(e):
+            out.append(md)
     return "\n\n".join(out) + "\n"

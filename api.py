@@ -10,9 +10,10 @@ import os
 import tempfile
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, UploadFile
+from fastapi import FastAPI, Form, HTTPException, UploadFile
 
 from ingest import ParsedDocument, parse
+from ingest.chunk import chunk_dir
 from ingest.log import setup_logging
 from ingest.sniff import BadFile
 from ingest.vlm.run import run_vlm
@@ -26,7 +27,9 @@ app = FastAPI(title="Document ingestion")
 
 
 @app.post("/parse", response_model=ParsedDocument)
-def parse_upload(file: UploadFile, max_pages: int | None = None):
+def parse_upload(file: UploadFile, max_pages: int | None = None,
+                 acl: str = Form("", description="comma-separated groups allowed to see this doc; empty = nobody"),
+                 source_id: str | None = Form(None, description="stable id across versions; default: filename")):
     """Sync def on purpose: parsing is CPU-bound, FastAPI runs it in a worker thread so the server stays responsive."""
     name = Path(file.filename or "").name  # .name drops any "../" path in the client's filename
     log.info("upload %r, max_pages=%s", file.filename, max_pages)
@@ -51,16 +54,20 @@ def parse_upload(file: UploadFile, max_pages: int | None = None):
             log.exception("could not parse %s", name)
             raise HTTPException(422, f"could not parse: {e!r}"[:300])
     doc.source = name  # not the temp path, which is gone after this request
+    # ponytail: the client sets its own ACL and source_id; in production take them from the caller's auth / source system
+    # (filename default collides for two different files with the same name)
+    doc.metadata.update(acl=[g.strip() for g in acl.split(",") if g.strip()], source_id=source_id or name)
     # ponytail: same filename overwrites the previous upload's outputs, as in the CLI; key by doc_id if that matters
     (OUT / f"{stem}.json").write_text(doc.model_dump_json(indent=2, exclude={"markdown"}))
     (OUT / f"{stem}.md").write_text(doc.markdown)
 
     key = os.environ.get("GEMINI_API_KEY")
-    if not key:
+    if key:
+        run_vlm(OUT, key, lambda s: s == stem)  # no figures / nothing flagged -> no calls
+        doc = ParsedDocument.model_validate_json((OUT / f"{stem}.json").read_text())  # re-read what run_vlm wrote back
+        doc.markdown = (OUT / f"{stem}.md").read_text()
+    else:
         doc.metadata["vlm"] = "skipped: GEMINI_API_KEY not set"
         log.warning("%s: VLM skipped, GEMINI_API_KEY not set", name)
-        return doc
-    run_vlm(OUT, key, lambda s: s == stem)  # no figures / nothing flagged -> no calls
-    doc = ParsedDocument.model_validate_json((OUT / f"{stem}.json").read_text())  # re-read what run_vlm wrote back
-    doc.markdown = (OUT / f"{stem}.md").read_text()
+    chunk_dir(OUT, lambda s: s == stem)  # writes out/<stem>.chunks.jsonl
     return doc

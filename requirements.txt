@@ -8,3 +8,5 @@ fastapi==0.162.7  # api.py
 uvicorn==0.54.0
 python-multipart==0.0.33  # file uploads in FastAPI
 langchain-google-genai==4.5.0  # Gemini VLM calls (ingest/vlm/gemini.py)
+langchain-text-splitters==1.1.3  # parent/child chunking (ingest/chunk.py)
+tiktoken==0.14.0  # token counts for chunk sizes; downloads its encoding once on first use

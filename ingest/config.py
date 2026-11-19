@@ -46,3 +46,12 @@ VECTOR_FIG_MIN = 50  # pt; smaller drawing clusters are icons, bullets, underlin
 MAX_SYMBOLS = 0.3  # broken-font chart labels: 0.32-0.41; formulas/code <=0.25; prose and URLs <=0.16 (measured on corpus)
 HEADING_MAX_MEDIAN = 80  # chars: a heading size's blocks are short lines; body-like text in a big font isn't
 PROSE = {"title", "heading", "paragraph", "list_item", "caption"}  # element types that hold running text
+
+# ---------- chunking (ingest/chunk.py) ----------
+# starting values, not yet measured on the corpus: tune with `python chunk.py out` (re-chunks, no re-parse)
+TOKENIZER = "cl100k_base"  # tiktoken encoding used to count every size below
+PARENT_TOKENS = 2000  # parent = heading section, packed up to this; what the LLM gets
+CHILD_TOKENS = 300  # child = what gets embedded and searched
+CHILD_OVERLAP = 40  # only inside an element that is recursively split
+CHUNK_MIN_TOKENS = 50  # a smaller section (e.g. a heading right before a subheading) merges into the next one
+CHUNKER_VERSION = "1"  # bump when chunking logic or sizes change
