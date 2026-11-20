@@ -188,6 +188,19 @@ def test():
     old, new = ({d.metadata["content_hash"] for d in c if d.metadata["level"] == "child"} for c in (chunks, edited))
     assert len(old - new) == len(new - old) == 1  # one edited paragraph -> one child to re-embed
 
+    # heading levels doc-wide: bookmarks win, else section numbers, else the parser's levels stay
+    from ingest.assemble import relevel
+    H = lambda t, lvl=3: {"type": "heading", "text": t, "level": lvl}
+    pages = [(1, [{"type": "title", "text": "Paper", "level": 1}, H("Abstract"), H("1 Intro"), H("2 Method")]),
+             (2, [H("2.1 Data"), H("A.2 Extra"), H("Appendix B. Tiers")])]
+    assert relevel(pages, []) == "numbering"
+    assert [r["level"] for _, rs in pages for r in rs] == [1, 2, 2, 2, 3, 3, 2]  # under the title, 2.1 under 2
+    toc = [[1, "1 Intro", 1], [2, "2.1 Data", 2], [1, "2 Method", 2]]  # "2 Method" bookmarked on the wrong page
+    assert relevel(pages, toc) == "toc"
+    assert [r["level"] for _, rs in pages for r in rs][1:] == [2, 2, 4, 3, 4, 4]  # unmatched: top before the first bookmark, then below the deepest
+    form = [(1, [H("Purpose of Form", 2), H("Line 1", 4)])]
+    assert relevel(form, []) is None and form[0][1][1]["level"] == 4  # no bookmarks, not numbered: untouched
+
     # store: in-process Qdrant + temp SQLite, fake dense vectors (no model download); bm25 is the real local model
     from ingest import store
     from ingest.store import docstore, embed, vectorstore

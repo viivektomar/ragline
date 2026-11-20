@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pymupdf
 
+from .assemble import relevel
 from .config import BATCH, MIN_CHARS, OCR_ROUTES, ON_ERROR, ON_GATE_FAIL, PLANNED, SCAN_IMAGE_COV
 from .parsers.docling_parser import parse_docling
 from .parsers.layout_parser import parse_layout
@@ -127,8 +128,9 @@ def parse_pdf(path: Path, max_pages: int | None, assets: Path | None = None):
 
     pages, repeated = drop_repeating([(p, results[p]) for p in range(1, n + 1)],
                                      {p: pdf[p - 1].rect.height for p in range(1, n + 1)})
+    levels_from = relevel(pages, pdf.get_toc())
     if repeated:
         log.debug("dropped running headers/footers: %s", repeated)
     meta = {k: v for k, v in pdf.metadata.items() if v}
-    meta.update(page_count=len(pdf), pages_parsed=n, repaired=pdf.is_repaired, dropped_repeating=repeated, pages=[report[p] for p in range(1, n + 1)])
+    meta.update(page_count=len(pdf), pages_parsed=n, repaired=pdf.is_repaired, dropped_repeating=repeated, heading_levels=levels_from, pages=[report[p] for p in range(1, n + 1)])
     return pages, meta, meta.get("title")

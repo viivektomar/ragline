@@ -1,6 +1,43 @@
 """Raw page dicts -> Elements (with heading paths across pages) -> markdown."""
+import re
+
 from .models import BBox, Element
 from .text_checks import BULLET
+
+
+# "3", "3.1.", "A.2", "Appendix B." -> depth from the dots. 1-2 digits: "2023 Annual Report" isn't section 2023.
+NUMBERED = re.compile(r"(?:appendix\s+)?(?:\d{1,2}|[A-Z])((?:\.\d{1,2})*)\.?\s+\S", re.I)
+
+
+def _norm(text: str) -> str:
+    return " ".join(text.lower().replace("*", "").split()).rstrip(".:")
+
+
+def relevel(pages: list[tuple[int, list[dict]]], toc: list[list]) -> str | None:
+    """Heading levels doc-wide, in place; parsers only see one page at a time. Returns the source used.
+    1. the PDF's bookmarks, when they name the headings (exact levels, page-checked)
+    2. section numbering, when the doc is numbered: "3.1" sits under "3", unnumbered headings at the top level
+    3. else keep the parser's levels (font size / layout model)
+    Levels start below the title (level 1) when the doc has one."""
+    heads = [(p, r) for p, raws in pages for r in raws if r["type"] == "heading"]
+    base = 1 if any(r["type"] == "title" for _, raws in pages for r in raws) else 0
+    marks = {(p, _norm(t)): lvl for lvl, t, p in toc}
+    hits = {id(r): marks[(p, _norm(r["text"]))] for p, r in heads if (p, _norm(r["text"])) in marks}
+    if len(hits) >= 2:
+        # not bookmarked: front matter before the first bookmark (Abstract, Preface) is top level,
+        # later ones (glossary terms) sit under the last bookmark
+        below, seen = max(lvl for lvl, _, _ in toc) + 1, False
+        for _, r in heads:
+            seen = seen or id(r) in hits
+            r["level"] = base + hits.get(id(r), below if seen else 1)
+        return "toc"
+    nums = {id(r): m.group(1).count(".") + 1 for _, r in heads if (m := NUMBERED.match(r["text"]))}
+    if len(nums) >= 3:
+        # ponytail: an unnumbered heading inside a section ("Task #2: NSP" in 3.1) goes to the top level too
+        for _, r in heads:
+            r["level"] = base + nums.get(id(r), 1)
+        return "numbering"
+    return None
 
 
 def build_elements(doc_id: str, pages: list[tuple[int, list[dict]]], parser_by_page: dict[int, str]) -> list[Element]:
