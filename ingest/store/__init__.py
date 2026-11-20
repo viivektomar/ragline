@@ -19,10 +19,10 @@ log = logging.getLogger(__name__)
 switch = vectorstore.switch
 
 
-def index(chunks: list[Document]):
+def index(chunks: list[Document]) -> dict:
     """All chunks of one document version (output of chunk()). Re-indexing replaces that source_id's old chunks."""
     if not chunks:
-        return  # nothing readable in the doc
+        return {"parents": 0, "children": 0, "embedded": 0}  # nothing readable in the doc
     vectorstore.ensure()
     source_id = chunks[0].metadata["source_id"]
     parents = [d for d in chunks if d.metadata["level"] == "parent"]
@@ -40,6 +40,7 @@ def index(chunks: list[Document]):
     docstore.prune(source_id, [d.id for d in parents])
     log.info("indexed %s: %d parents, %d children (%d embedded, %d reused)", source_id, len(parents), len(children),
              len(new), len(children) - len(new))
+    return {"parents": len(parents), "children": len(children), "embedded": len(new)}
 
 
 def delete(source_id: str):
@@ -53,15 +54,20 @@ def search(query: str, groups: list[str], k: int = 5, where: dict | None = None)
     """Top k parents for query, only from docs whose acl shares a group with `groups`. where: see access_filter()."""
     if not groups:
         return []  # deny by default: no groups, no documents
-    parent_ids = vectorstore.hybrid(embed.dense([query], "RETRIEVAL_QUERY")[0], embed.sparse_query(query),
+    parent_ids = vectorstore.hybrid(embed.dense_query(query), embed.sparse_query(query),
                                     vectorstore.access_filter(groups, where))[:k]
     found = docstore.get(parent_ids)
     # second ACL check on the parent itself: cheap, and this is the security boundary
     return [found[i] for i in parent_ids if i in found and set(found[i].metadata["acl"]) & set(groups)]
 
 
+def load(f) -> list[Document]:
+    """out/<doc>.chunks.jsonl -> the chunks chunk_dir() wrote."""
+    return [Document(**json.loads(line)) for line in f.read_text().splitlines()]
+
+
 def index_dir(out, keep=lambda stem: True):
     """out/<doc>.chunks.jsonl -> index(), one document at a time."""
     for f in sorted(out.glob("*.chunks.jsonl")):
         if keep(f.name.removesuffix(".chunks.jsonl")):
-            index([Document(**json.loads(line)) for line in f.read_text().splitlines()])
+            index(load(f))

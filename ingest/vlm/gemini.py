@@ -19,7 +19,7 @@ from .prompts import PROMPT, PROMPT_VERSION
 log = logging.getLogger(__name__)
 
 MODEL = os.environ.get("VLM_MODEL", "gemini-3.5-flash-lite")
-RPM = int(os.environ.get("VLM_RPM", "30"))  # requests/minute we allow ourselves; keep below the key's quota
+RPM = int(os.environ.get("VLM_RPM", "15"))  # requests/minute; free-tier quota for flash-lite is 15 (30 got 4/48 429s)
 MAX_SIDE = 2048  # larger images get resized by the API anyway; sending them only slows the upload
 # one limiter shared by every thread, so we stay under RPM instead of hitting 429s and backing off
 LIMITER = InMemoryRateLimiter(requests_per_second=RPM / 60, max_bucket_size=1)

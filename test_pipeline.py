@@ -188,20 +188,20 @@ def test():
     old, new = ({d.metadata["content_hash"] for d in c if d.metadata["level"] == "child"} for c in (chunks, edited))
     assert len(old - new) == len(new - old) == 1  # one edited paragraph -> one child to re-embed
 
-    # store: in-process Qdrant + temp SQLite, fake dense vectors (no Gemini); bm25 is the real local model
+    # store: in-process Qdrant + temp SQLite, fake dense vectors (no model download); bm25 is the real local model
     from ingest import store
     from ingest.store import docstore, embed, vectorstore
     vectorstore.QDRANT_URL, docstore.PARENT_DB = ":memory:", tmp / "parents.db"
     calls = []
 
-    def fake_dense(texts, task="RETRIEVAL_DOCUMENT"):
+    def fake_dense(texts):
         calls.append(len(texts))
         vs = [[0.0] * C.EMBED_DIM for _ in texts]
         for v, t in zip(vs, texts):
             for w in t.lower().split():
                 v[hash(w) % C.EMBED_DIM] += 1
         return vs
-    embed.dense = fake_dense
+    embed.dense, embed.dense_query = fake_dense, lambda q: fake_dense([q])[0]
     count = lambda: (vectorstore.client().count(vectorstore.TARGET).count, docstore.count())
     store.index(chunks)
     assert calls == [len(kids)] and count() == (len(kids), len(parents))
@@ -236,6 +236,16 @@ def test():
     import json
     line = json.loads((api.OUT / "a.chunks.jsonl").read_text().splitlines()[0])  # chunked even without the VLM
     assert line["metadata"]["acl"] == ["hr", "finance"] and line["metadata"]["source_id"] == "a.md"
+
+    # ingest job: 202 + id, runs parse -> enrich -> index in the background (fake embedder, in-memory Qdrant from above)
+    assert client.post("/ingest", files={"file": ("e.pdf", b"")}).status_code == 422  # rejected before queueing
+    r = client.post("/ingest", files={"file": ("b.md", (tmp / "a.md").read_bytes())}, data={"acl": "hr", "source_id": "kb/b"})
+    assert r.status_code == 202 and r.json()["status"] == "queued", r.text
+    api.WORKER.submit(lambda: None).result()  # one worker: this returns after the job
+    job = client.get(f"/ingest/{r.json()['id']}").json()
+    assert job["status"] == "done" and set(job["seconds"]) == {"parse", "enrich", "index", "total"} and job["source_id"] == "kb/b" and job["children"] == job["embedded"] > 0, job
+    assert store.search("goals", ["hr"]) and not store.search("goals", ["finance"])
+    assert client.get("/ingest/nope").status_code == 404
     print("all checks passed")
 
 
