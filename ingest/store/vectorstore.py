@@ -81,17 +81,33 @@ def delete(source_id: str):
 
 
 def access_filter(groups: list[str], where: dict | None = None) -> m.Filter:
-    """acl shares a group with the caller, plus where: {"source_id": "x"} or {"mime_type": ["a", "b"]} (list = any of)."""
+    """acl shares a group with the caller, plus where: {"source_id": "x"}, {"mime_type": ["a", "b"]} (list = any of),
+    {"page": {"gte": 3, "lte": 5}} (dict = range)."""
     conds = [m.FieldCondition(key="acl", match=m.MatchAny(any=groups))]
     for key, v in (where or {}).items():
-        conds.append(m.FieldCondition(key=key, match=m.MatchAny(any=v) if isinstance(v, list) else m.MatchValue(value=v)))
+        if isinstance(v, dict):
+            conds.append(m.FieldCondition(key=key, range=m.Range(**v)))
+        else:
+            conds.append(m.FieldCondition(key=key, match=m.MatchAny(any=v) if isinstance(v, list) else m.MatchValue(value=v)))
     return m.Filter(must=conds)
 
 
+def hybrid_children(dense: list[list[float]], sparse: list[m.SparseVector], f: m.Filter) -> list[list[m.ScoredPoint]]:
+    """One ranked child list per query, all queries in one round trip. Both searches get the filter (applied inside
+    the index walk, not after), then RRF."""
+    reqs = [m.QueryRequest(prefetch=[m.Prefetch(query=d, using="dense", filter=f, limit=FETCH_K),
+                                     m.Prefetch(query=s, using="bm25", filter=f, limit=FETCH_K)],
+                           query=m.FusionQuery(fusion=m.Fusion.RRF), filter=f, limit=FETCH_K, with_payload=True)
+            for d, s in zip(dense, sparse)]
+    return [r.points for r in client().query_batch_points(COLLECTION, reqs)] if reqs else []
+
+
 def hybrid(dense: list[float], sparse: m.SparseVector, f: m.Filter) -> list[str]:
-    """Parent ids, best first. Both searches get the filter (applied inside the index walk, not after), then RRF."""
-    hits = client().query_points(COLLECTION, prefetch=[
-        m.Prefetch(query=dense, using="dense", filter=f, limit=FETCH_K),
-        m.Prefetch(query=sparse, using="bm25", filter=f, limit=FETCH_K),
-    ], query=m.FusionQuery(fusion=m.Fusion.RRF), query_filter=f, limit=FETCH_K, with_payload=["parent_id"]).points
+    """Parent ids, best first."""
+    hits = hybrid_children([dense], [sparse], f)[0]
     return list(dict.fromkeys(h.payload["parent_id"] for h in hits))  # a parent ranks by its best child
+
+
+def get(chunk_ids: list[str]) -> list[dict]:
+    """Payloads of these children (those that exist), any order."""
+    return [p.payload for p in client().retrieve(COLLECTION, [_point_id(i) for i in chunk_ids], with_payload=True)]

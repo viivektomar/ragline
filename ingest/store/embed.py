@@ -31,6 +31,12 @@ def dense_query(text: str) -> list[float]:
     return _dense().embed_query(text)
 
 
+def dense_queries(texts: list[str]) -> list[list[float]]:
+    """Many queries in one forward pass, with the query prompt."""
+    # ponytail: HuggingFaceEmbeddings has no batched embed_query; _embed is private (langchain-huggingface 1.2.3), re-check on upgrade
+    return _dense()._embed(texts, _dense().query_encode_kwargs) if texts else []
+
+
 def _to_qdrant(v) -> m.SparseVector:
     return m.SparseVector(indices=v.indices.tolist(), values=v.values.tolist())
 
@@ -41,3 +47,7 @@ def sparse(texts: list[str]) -> list[m.SparseVector]:
 
 def sparse_query(text: str) -> m.SparseVector:
     return _to_qdrant(next(_bm25().query_embed(text)))
+
+
+def sparse_queries(texts: list[str]) -> list[m.SparseVector]:
+    return [_to_qdrant(v) for v in _bm25().query_embed(texts)]

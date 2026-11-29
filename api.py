@@ -5,10 +5,13 @@ Run:  .venv/bin/uvicorn api:app --port 8000      (docs at http://localhost:8000/
 POST /parse   upload -> parsed document, synchronously (parse, VLM, chunk; no indexing).
 POST /ingest  upload -> 202 + job id; a background job parses, enriches (VLM text + chunk metadata) and indexes into
               Qdrant/SQLite. GET /ingest/{job_id} for its status. Needs Qdrant; embeddings are local.
+POST /retrieve  query -> top parents with rerank scores, no LLM call (hybrid -> rerank -> parents).
+POST /chat    message (+ thread_id) -> answer from the retriever graph (ingest/rag/graph.py), sources if citations on.
 
 Images and text the OCR couldn't read go to the VLM when GEMINI_API_KEY is set; without it /parse skips that step.
 Outputs are also written to INGEST_OUT (default out/), same layout as `python pipeline.py`.
 """
+import functools
 import logging
 import os
 import shutil
@@ -20,8 +23,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi import FastAPI, Form, HTTPException, UploadFile
+from pydantic import BaseModel, Field
 
 from ingest import ParsedDocument, parse, store
+from ingest.config import TOP_SIMPLE
 from ingest.chunk import chunk_dir
 from ingest.log import setup_logging
 from ingest.sniff import BadFile, sniff
@@ -160,3 +165,70 @@ def ingest_status(job_id: str):
     if job_id not in JOBS:
         raise HTTPException(404, "no such job (jobs are kept in memory until the server restarts)")
     return dict(JOBS[job_id])  # snapshot, see above
+
+
+# ---------- question side ----------
+# ponytail: the client sends its own groups, like acl on upload; in production take them from the caller's auth, and
+# tie each thread_id to its user so one user can't continue another's conversation
+
+class PageRange(BaseModel):
+    gte: int | None = Field(None, ge=1)
+    lte: int | None = Field(None, ge=1)
+
+
+class Filters(BaseModel):
+    """Only payload-indexed fields; a list means any of. Applied inside both searches, on top of the ACL."""
+    source_id: list[str] | None = None
+    doc_id: list[str] | None = None
+    mime_type: list[str] | None = Field(None, examples=[["application/pdf"]])
+    element_types: list[str] | None = Field(None, description="chunk contains any of these",
+                                            examples=[["table", "figure"]])
+    page: PageRange | None = None
+
+
+def _where(f: Filters | None) -> dict | None:
+    return f.model_dump(exclude_none=True) or None if f else None
+
+
+def _cite(d, score: float | None = None) -> dict:
+    md = d.metadata
+    return {"id": d.id, "source": md["source"], "source_id": md["source_id"], "page": md.get("page"),
+            "page_end": md.get("page_end"), "heading_path": md.get("heading_path", []), "score": score}
+
+
+class RetrieveIn(BaseModel):
+    query: str = Field(min_length=1, max_length=2000)
+    groups: list[str] = Field(description="caller's groups; a doc is visible if its acl shares one")
+    filters: Filters | None = None
+    k: int = Field(TOP_SIMPLE, ge=1, le=10)
+
+
+@app.post("/retrieve")
+def retrieve(req: RetrieveIn):
+    """Retrieval only: the same hybrid + rerank + parent expansion the chat uses, without the LLM."""
+    hits = rag()[0].search(req.query, req.groups, _where(req.filters), req.k)
+    return {"results": [_cite(d, round(sc, 4)) | {"text": d.page_content} for d, sc in hits]}
+
+
+class ChatIn(BaseModel):
+    message: str = Field(min_length=1, max_length=4000)
+    groups: list[str]
+    thread_id: str | None = Field(None, max_length=100, description="omit to start a new conversation")
+    filters: Filters | None = None
+    citations: bool = Field(True, description="false: no [n] markers in the answer and no sources")
+
+
+@functools.cache
+def rag():
+    """(graph module, compiled graph), built on first use: ingestion-only servers never import langgraph."""
+    from ingest.rag import graph
+    return graph, graph.build()
+
+
+@app.post("/chat")
+def chat(req: ChatIn):
+    """One turn. A vague question gets a follow-up question as its answer; reply on the same thread_id."""
+    (g, app_), thread_id = rag(), req.thread_id or uuid.uuid4().hex
+    s = g.turn(app_, thread_id, req.message, req.groups, _where(req.filters), req.citations)
+    return {"thread_id": thread_id, "route": s["route"], "answer": s["answer"],
+            "sources": [x | {"id": d.id} for x, d in ((x, s["docs"][x["n"] - 1]) for x in s.get("sources", []))]}

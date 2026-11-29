@@ -1,6 +1,7 @@
 """Run: .venv/bin/python test_pipeline.py  (no Docling needed)"""
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pymupdf
 
@@ -231,6 +232,113 @@ def test():
     store.index(chunk(v2, ingested_at="t"))
     assert calls == [0] and count() == (len(kids), len(parents))  # same text -> every vector reused
     assert {r[0] for r in docstore.db().execute("SELECT doc_id FROM parents")} == {"e" * 64}
+
+    # retriever graph: fake Gemini + fake reranker (word overlap), real Qdrant query on the doc indexed above
+    from langchain_core.documents import Document
+    from langchain_core.messages import AIMessage
+    from ingest.rag import graph, prompts, rerank
+    D = lambda cid, pid: Document(id=cid, page_content=cid, metadata={"parent_id": pid})
+    assert [d.id for d in rerank.cap([D("a", "p"), D("b", "p"), D("c", "p"), D("d", "q")])] == ["a", "b", "d"]
+    g = rerank.group({"q1": [(D("a", "p"), 0.9), (D("b", "p"), 0.5), (D("c", "r"), 0.1)], "q2": [(D("d", "p"), 0.6)]})
+    assert set(g) == {"p"} and g["p"]["score"] == 0.9 and g["p"]["queries"] == {"q1", "q2"}  # r below RERANK_MIN
+    hits = {"p": {"score": 0.9, "queries": {"q1"}}, "r": {"score": 0.8, "queries": {"q1"}},
+            "s": {"score": 0.4, "queries": {"q2"}}}
+    assert rerank.select(hits, ["q1", "q2"], 2) == ["p", "s"]  # q2's best parent beats r's higher score
+    assert rerank.u_order([1, 2, 3, 4, 5], key=lambda x: -x) == [1, 3, 5, 4, 2] and rerank.u_order([], key=abs) == []
+
+    embed.dense_queries = fake_dense
+    rerank.score = lambda pairs: [0.9 if set(q.lower().split()) & set(t.lower().split()) else 0.0 for q, t in pairs]
+    routes, llm_calls, searches = [], [], []
+
+    class FakeLLM:
+        def __init__(self, model):
+            self.model = model
+
+        def with_structured_output(self, schema):
+            return SimpleNamespace(invoke=lambda msgs: (llm_calls.append(("route", msgs)), routes.pop(0))[1])
+
+        def invoke(self, msgs):
+            llm_calls.append((self.model, msgs))
+            return AIMessage("Qty is listed [1] [9]." if "<source" in msgs[0].content else "Hello!")
+    graph.llm = FakeLLM
+    real_hybrid = vectorstore.hybrid_children
+    vectorstore.hybrid_children = lambda *a: searches.append(len(a[0])) or real_hybrid(*a)
+    R = lambda **kw: prompts.Route(**{"route": "search", "complexity": "simple", "fallback_query": "", **kw})
+    app = graph.build()
+    ask = lambda msg, groups=("hr",), thread="t1": graph.turn(app, thread, msg, list(groups))
+
+    routes.append(R(route="chitchat", standalone_query="hi"))
+    assert ask("hi")["answer"] == "Hello!" and searches == []  # chit-chat never searches
+
+    routes.append(R(standalone_query="name qty"))
+    s = ask("what's the qty?")
+    assert searches == [1] and 0 < len(s["docs"]) <= C.TOP_SIMPLE and len({d.id for d in s["docs"]}) == len(s["docs"])
+    assert all("hr" in d.metadata["acl"] for d in s["docs"]) and "| name | qty |" in s["docs"][0].page_content
+    assert s["answer"] == "Qty is listed [1] ." and [x["n"] for x in s["sources"]] == [1]  # [9] isn't a source: dropped
+    assert llm_calls[-1][0] == C.ROUTER_MODEL and len(s["messages"]) == 4  # simple -> Flash-Lite; history kept
+
+    searches.clear()
+    routes.append(R(standalone_query="goals and qty", complexity="complex", sub_queries=["intro goals", "name qty"]))
+    s = ask("goals and qty?", thread="t2")
+    assert searches == [2] and llm_calls[-1][0] == C.ANSWER_MODEL  # both sub-queries in one Qdrant call
+    assert {"eeeeeeeeeeee-s0", "eeeeeeeeeeee-s2"} <= {d.id for d in s["docs"]}  # each sub-query got its parent
+
+    searches.clear()
+    n = len(llm_calls)
+    routes.append(R(standalone_query="zzz", fallback_query="yyy"))
+    s = ask("zzz?", thread="t3")
+    assert searches == [1, 1] and s["answer"] == graph.NOT_FOUND and len(llm_calls) == n + 1  # retry once, no answer LLM
+    routes.append(R(standalone_query="name qty"))
+    assert ask("qty?", groups=["finance"], thread="t4")["answer"] == graph.NOT_FOUND  # ACL: nothing readable
+
+    routes.append(R(route="vague", standalone_query="the report", follow_up="Which part of the report?"))
+    s = ask("tell me about it", thread="t5")
+    assert s["answer"] == "Which part of the report?" and s["clarified"]
+    routes.append(R(route="vague", standalone_query="name qty"))  # still vague after one follow-up: best guess
+    s = ask("the numbers", thread="t5")
+    assert s["docs"] and not s["clarified"] and prompts.CLARIFIED in llm_calls[-2][1][0].content
+
+    graph.PARENT_MAX_TOKENS = 10  # every parent is "big": send matched children + neighbours instead
+    routes.append(R(standalone_query="lorem ipsum"))
+    s = ask("lorem?", thread="t6")
+    big = [d for d in s["docs"] if d.id == "eeeeeeeeeeee-s1"][0]
+    assert big.page_content != store.parents([big.id], ["hr"])[0].page_content and "lorem" in big.page_content
+    graph.PARENT_MAX_TOKENS = C.PARENT_MAX_TOKENS
+    vectorstore.hybrid_children = real_hybrid
+
+    # filters: inside the search, on top of the ACL; a dict is a range
+    assert all("table" in d.metadata["element_types"]
+               for d in store.search_children(["name qty"], ["hr"], {"element_types": ["table"]})[0])
+    assert store.search_children(["name qty"], ["hr"], {"page": {"gte": 5}}) == [[]]
+    assert {d.metadata["page"] for d in store.search_children(["lorem"], ["hr"], {"page": {"gte": 2, "lte": 2}})[0]} == {2}
+
+    # citations off: no [n] in the answer, no sources
+    routes.append(R(standalone_query="name qty"))
+    s = graph.turn(app, "t7", "qty?", ["hr"], citations=False)
+    assert s["answer"] == "Qty is listed  .", s["answer"]
+    assert s["sources"] == [] and prompts.NO_CITE in llm_calls[-1][1][0].content
+
+    # HTTP: /retrieve (no LLM) and /chat, through the same graph
+    import api
+    api.rag.cache_clear()
+    http = __import__("fastapi.testclient", fromlist=["TestClient"]).TestClient(api.app)
+    n = len(llm_calls)
+    r = http.post("/retrieve", json={"query": "name qty", "groups": ["hr"], "k": 2})
+    res = r.json()["results"]
+    assert r.status_code == 200 and 0 < len(res) <= 2 and "| name | qty |" in res[0]["text"] and res[0]["score"] >= C.RERANK_MIN
+    assert len(llm_calls) == n  # retrieval only
+    r = http.post("/retrieve", json={"query": "name qty", "groups": ["hr"], "filters": {"source_id": ["other"]}})
+    assert r.json()["results"] == []
+    assert http.post("/retrieve", json={"query": "", "groups": ["hr"]}).status_code == 422
+    routes.append(R(standalone_query="name qty"))
+    r = http.post("/chat", json={"message": "qty?", "groups": ["hr"], "filters": {"element_types": ["table"]}}).json()
+    assert r["route"] == "search" and r["thread_id"] and r["sources"][0]["n"] == 1 and r["sources"][0]["id"]
+    routes.append(R(route="chitchat", standalone_query="thanks"))
+    r2 = http.post("/chat", json={"message": "thanks", "groups": ["hr"], "thread_id": r["thread_id"]}).json()
+    assert r2["thread_id"] == r["thread_id"] and r2["sources"] == []
+    routes.append(R(standalone_query="name qty"))
+    r = http.post("/chat", json={"message": "qty?", "groups": ["hr"], "citations": False}).json()
+    assert "[" not in r["answer"] and r["sources"] == []
     store.delete("dms/42")
     assert count() == (0, 0)
 

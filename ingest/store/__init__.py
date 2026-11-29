@@ -56,9 +56,34 @@ def search(query: str, groups: list[str], k: int = 5, where: dict | None = None)
         return []  # deny by default: no groups, no documents
     parent_ids = vectorstore.hybrid(embed.dense_query(query), embed.sparse_query(query),
                                     vectorstore.access_filter(groups, where))[:k]
-    found = docstore.get(parent_ids)
+    return parents(parent_ids, groups)
+
+
+def parents(ids: list[str], groups: list[str]) -> list[Document]:
+    """Parents by id, in the order given, that the caller may read."""
+    found = docstore.get(ids)
     # second ACL check on the parent itself: cheap, and this is the security boundary
-    return [found[i] for i in parent_ids if i in found and set(found[i].metadata["acl"]) & set(groups)]
+    return [found[i] for i in ids if i in found and set(found[i].metadata["acl"]) & set(groups)]
+
+
+def _child(payload: dict) -> Document:
+    meta = dict(payload)
+    return Document(id=meta["chunk_id"], page_content=meta.pop("page_content"), metadata=meta)
+
+
+def search_children(queries: list[str], groups: list[str], where: dict | None = None) -> list[list[Document]]:
+    """One ranked list of children per query (hybrid, RRF, best first), all in one batched embed + one Qdrant call.
+    where: see access_filter()."""
+    if not groups:
+        return [[] for _ in queries]
+    lists = vectorstore.hybrid_children(embed.dense_queries(queries), embed.sparse_queries(queries),
+                                        vectorstore.access_filter(groups, where))
+    return [[_child(p.payload) for p in points] for points in lists]
+
+
+def children(chunk_ids: list[str], groups: list[str]) -> dict[str, Document]:
+    """Children by id that exist and that the caller may read."""
+    return {d.id: d for d in map(_child, vectorstore.get(chunk_ids)) if set(d.metadata["acl"]) & set(groups)}
 
 
 def load(f) -> list[Document]:

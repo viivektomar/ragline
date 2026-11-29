@@ -14,3 +14,4 @@ qdrant-client==1.20.0  # vector store (ingest/store.py); server: docker compose 
 fastembed==0.9.1  # local BM25 sparse vectors (Qdrant/bm25); downloads the model once on first use
 sentence-transformers==6.3.0  # local dense embeddings (Qwen3-Embedding); torch comes with the layout model
 langchain-huggingface==1.2.3  # LangChain wrapper for it
+langgraph==1.2.24  # retriever graph (ingest/rag/graph.py)
