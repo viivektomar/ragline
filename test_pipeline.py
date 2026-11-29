@@ -270,8 +270,12 @@ def test():
         def with_structured_output(self, schema):
             return SimpleNamespace(invoke=lambda msgs: (llm_calls.append(("route", msgs)), routes.pop(0))[1])
 
+        reply = None  # set to force the answer text
+
         def invoke(self, msgs):
             llm_calls.append((self.model, msgs))
+            if FakeLLM.reply:
+                return AIMessage(FakeLLM.reply)
             return AIMessage("Qty is listed [1] [9]." if "<source" in msgs[0].content else "Hello!")
     graph.llm = FakeLLM
     real_hybrid = vectorstore.hybrid_children
@@ -330,6 +334,13 @@ def test():
     s = graph.turn(app, "t7", "qty?", ["hr"], citations=False)
     assert s["answer"] == "Qty is listed  .", s["answer"]
     assert s["sources"] == [] and prompts.NO_CITE in llm_calls[-1][1][0].content
+
+    # the model declines: fixed refusal, no citation even if it wrote one
+    FakeLLM.reply = graph.NOT_FOUND + " [1]"
+    routes.append(R(standalone_query="name qty"))
+    s = ask("qty?", thread="t8")
+    assert s["answer"] == graph.NOT_FOUND and s["sources"] == []
+    FakeLLM.reply = None
 
     # HTTP: /retrieve (no LLM) and /chat, through the same graph
     import api

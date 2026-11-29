@@ -164,8 +164,10 @@ def generate(s: RAGState) -> dict:
                          f'{d.page_content}\n</source>' for i, d in enumerate(docs, 1))
     model = ROUTER_MODEL if s["complexity"] == "simple" else ANSWER_MODEL
     cite = s.get("citations", True)
-    sys = prompts.GENERATE.format(cite=prompts.CITE if cite else prompts.NO_CITE, sources=blocks)
+    sys = prompts.GENERATE.format(cite=prompts.CITE if cite else prompts.NO_CITE, not_found=NOT_FOUND, sources=blocks)
     msg = llm(model).invoke([SystemMessage(sys), *s["messages"][-HISTORY_TURNS - 1:-1], HumanMessage(s["standalone_query"])])
+    if NOT_FOUND.rstrip(".") in msg.text:  # a refusal cites nothing, even if the model tacked on a [n]
+        return {**not_found(s), "docs": docs}
     # every [n] must point at a source we sent; drop the ones that don't (all of them when citations are off)
     text = re.sub(r"\[(\d+)\]", lambda m: m[0] if cite and 1 <= int(m[1]) <= len(docs) else "", msg.text)
     cited = sorted({int(n) for n in re.findall(r"\[(\d+)\]", text)})
