@@ -71,6 +71,12 @@ def test():
 
     # words go to the smallest region holding their centre; nothing outside a region is lost
     boxes = [(0, 0, 100, 100), (10, 10, 50, 50)]
+    # DOCX headings styled by hand: short all-bold line = heading; a bold sentence isn't
+    from ingest.parsers.docling_parser import _bold_heading
+    bold = SimpleNamespace(formatting=SimpleNamespace(bold=True))
+    assert _bold_heading(bold, "3. Annual leave") and not _bold_heading(bold, "Requests are confirmed by the manager.")
+    assert not _bold_heading(SimpleNamespace(formatting=SimpleNamespace(bold=False)), "3. Annual leave")
+
     got, orphans = layout_parser.assign([(20, 20, 30, 30, "inner"), (60, 60, 70, 70, "outer"), (200, 200, 210, 210, "lost")], boxes)
     assert got == {1: [(20, 20, 30, 30, "inner")], 0: [(60, 60, 70, 70, "outer")]} and orphans == [(200, 200, 210, 210, "lost")]
 

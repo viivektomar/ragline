@@ -37,6 +37,22 @@ def converter(ocr: bool):
     return _converters[ocr]
 
 
+def _in_table(item, doc) -> bool:
+    """Rich DOCX cells come back twice: inside the table's markdown, and again as text items under the table."""
+    while (ref := item.parent) is not None:
+        item = ref.resolve(doc)
+        if item.label.value == "table":
+            return True
+    return False
+
+
+def _bold_heading(item, text: str) -> bool:
+    """DOCX headings styled by hand (bold, no Word heading style) come back as plain text: a short, all-bold line
+    that doesn't end like a sentence is a heading. 80 chars = HEADING_MAX_MEDIAN."""
+    fmt = getattr(item, "formatting", None)
+    return bool(fmt and fmt.bold and text) and len(text) <= 80 and not text.rstrip().endswith((".", ":", ";", ","))
+
+
 def docling_raws(doc) -> dict[int, list[dict]]:
     out = {}
     # traverse_pictures: Docling sometimes calls a whole form page a "picture"; its text must not vanish
@@ -44,6 +60,10 @@ def docling_raws(doc) -> dict[int, list[dict]]:
         label = item.label.value
         if label in ("page_header", "page_footer"):  # running headers/footers repeat on every page and pollute chunks
             continue
+        if label != "table" and _in_table(item, doc):
+            continue
+        if label in ("text", "paragraph") and _bold_heading(item, getattr(item, "text", "")):
+            label = "section_header"
         prov = item.prov[0] if getattr(item, "prov", None) else None
         pno = prov.page_no if prov else 1
         raw = {"type": DOCLING_LABELS.get(label, "other"), "text": getattr(item, "text", "") or ""}

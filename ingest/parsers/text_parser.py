@@ -2,6 +2,7 @@
 import re
 from pathlib import Path
 
+from ..assemble import relevel
 from ..retry import with_retry
 from ..text_checks import BULLET
 from .docling_parser import converter, docling_raws
@@ -28,4 +29,6 @@ def parse_text(path: Path, markdown: bool):
 def parse_other(path: Path, mime: str):
     ocr = mime.startswith("image/")
     out = with_retry(lambda: docling_raws(converter(ocr).convert(path).document))
-    return sorted(out.items()), {"pages": [{"page": 1, "used": "docling_ocr" if ocr else "docling"}]}, None
+    pages = sorted(out.items())
+    levels = relevel(pages, [])  # numbered bold headings ("2.1 ...") nest under their section
+    return pages, {"pages": [{"page": 1, "used": "docling_ocr" if ocr else "docling"}], "heading_levels": levels}, None
