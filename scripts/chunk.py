@@ -1,14 +1,14 @@
 """Third pass: split parsed docs into parent + child chunks for retrieval (no LLM, no re-parse).
 
-Re-runs only the chunking step (e.g. after changing sizes in ingest/config.py); `python pipeline.py` already runs it.
-Usage: python chunk.py out [--only NAME]
+Re-runs only the chunking step (e.g. after changing sizes in core/config.py); `python -m scripts.pipeline` already runs it.
+Usage: python -m scripts.chunk out [--only NAME]
 Reads out/<doc>.json, writes out/<doc>.chunks.jsonl (one {"id", "page_content", "metadata"} per line, parents first).
 """
 import argparse
 from pathlib import Path
 
 from ingest.chunk import chunk_dir
-from ingest.log import setup_logging
+from core.log import setup_logging
 
 
 def main():

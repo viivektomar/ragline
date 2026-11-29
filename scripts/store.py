@@ -2,16 +2,16 @@
     docker compose up -d        (http://localhost:6333/dashboard)
 
 Usage:
-    python store.py index out [--only NAME]            # out/*.chunks.jsonl -> Qdrant + SQLite (unchanged chunks reuse vectors)
-    python store.py search "question" --groups hr,finance [--k 5] [--source-id ID]
-    python store.py delete SOURCE_ID                   # the source document is gone
-    python store.py switch                             # alias -> current EMBED_VERSION, after a full re-index
+    python -m scripts.store index out [--only NAME]            # out/*.chunks.jsonl -> Qdrant + SQLite (unchanged chunks reuse vectors)
+    python -m scripts.store search "question" --groups hr,finance [--k 5] [--source-id ID]
+    python -m scripts.store delete SOURCE_ID                   # the source document is gone
+    python -m scripts.store switch                             # alias -> current EMBED_VERSION, after a full re-index
 """
 import argparse
 from pathlib import Path
 
-from ingest import store
-from ingest.log import setup_logging
+import storage as store
+from core.log import setup_logging
 
 
 def main():

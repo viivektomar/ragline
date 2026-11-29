@@ -1,5 +1,4 @@
-"""Document ingestion: any file -> ParsedDocument (elements + markdown). See pipeline.py for the flow."""
-from .document import parse
-from .models import BBox, Element, ParsedDocument
+"""Ingestion: any file -> ParsedDocument -> chunks. Stages, in order: parsing -> vlm -> chunk (then storage indexes them)."""
+from .parsing import parse
 
-__all__ = ["parse", "BBox", "Element", "ParsedDocument"]
+__all__ = ["parse"]

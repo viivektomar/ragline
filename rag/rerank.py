@@ -4,7 +4,7 @@ from functools import cache
 from langchain_core.documents import Document
 from langsmith import traceable
 
-from ..config import CAP_PER_PARENT, RERANK_MIN, RERANK_MODEL
+from core.config import CAP_PER_PARENT, RERANK_MIN, RERANK_MODEL
 
 
 @cache

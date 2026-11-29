@@ -1,7 +1,7 @@
 """Raw page dicts -> Elements (with heading paths across pages) -> markdown."""
 import re
 
-from .models import BBox, Element
+from core.models import BBox, Element
 from .text_checks import BULLET
 
 
@@ -74,7 +74,7 @@ def render(e: Element) -> str:
         if not (e.meta.get("image_ref") or e.text):
             return ""  # tiny image strip with nothing to show or say: no empty ![figure]() noise
         md = f"![{e.meta.get('caption') or 'figure'}]({e.meta.get('image_ref', '')})"
-        # what is printed inside the figure: vlm.py's transcription (table as markdown) or OCR words
+        # what is printed inside the figure: the VLM pass's transcription (table as markdown) or OCR words
         return f"{md}\n\n{e.text}" if e.text else md
     if t == "code":
         return f"```\n{e.text}\n```"

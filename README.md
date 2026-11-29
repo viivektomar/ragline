@@ -32,17 +32,33 @@ flowchart TD
 
 ## Code layout
 
-| Path | Role |
-|---|---|
-| `api.py` | FastAPI: `POST /parse` (upload → parsed document) |
-| `pipeline.py` | CLI: parse a file or folder, then VLM |
-| `vlm.py` | CLI: re-run only the VLM step (e.g. after a prompt change) |
-| `ingest/config.py` | all thresholds and route tables |
-| `ingest/sniff.py`, `profile.py` | file type; per-page profile → route |
-| `ingest/parsers/` | `pymupdf_parser`, `layout_parser`, `docling_parser`, `text_parser` |
-| `ingest/pdf.py` | PDF flow: batches, quality gate, retry, escalation |
-| `ingest/assemble.py`, `document.py` | elements + Markdown; `parse()` entry point |
-| `ingest/vlm/` | `prompts.py`, `gemini.py` (LangChain `ChatGoogleGenerativeAI` + cache), `apply.py`, `run.py` |
+Top-level packages split by job: `ingest/` turns files into chunks, `storage/` indexes them, `rag/` answers questions over them. `core/` is shared by all three.
+
+```
+api.py                  FastAPI: /parse, /ingest (job), /retrieve, /chat
+core/                   shared
+├── config.py           every threshold and route table
+├── models.py           ParsedDocument, Element, BBox
+└── log.py              logging setup for the entry points
+ingest/                 file -> chunks, stages in run order
+├── parsing/            1. file -> ParsedDocument
+│   ├── document.py     parse() entry point
+│   ├── sniff.py        file type from bytes; rejects bad files
+│   ├── profile.py      per-page profile -> route
+│   ├── pdf.py          PDF flow: batches, quality gate, retry, escalation
+│   ├── assemble.py     elements, heading levels, Markdown
+│   ├── parsers/        pymupdf, layout (PP-DocLayoutV3 + OCR), docling, text
+│   └── assets.py, retry.py, text_checks.py
+├── vlm/                2. Gemini: figures, unreadable OCR
+└── chunk.py            3. parent + child chunks
+storage/                chunks -> Qdrant (children, hybrid search) + SQLite (parents)
+rag/                    LangGraph retriever + chat: analyze, search, rerank, generate
+scripts/                CLIs, run as `python -m scripts.<name>`: pipeline, vlm, chunk, store, ask
+tests/test_pipeline.py  all tests
+evals/                  R6 eval script and report
+docs/                   design guides (HTML/PDF)
+corpus/                 sample documents
+```
 
 ## Run
 
@@ -50,11 +66,11 @@ flowchart TD
 pip install -r requirements.txt
 echo "GEMINI_API_KEY=..." > .env    # optional, git-ignored: without it the VLM step is skipped
 
-python pipeline.py corpus/ out/    # CLI
+python -m scripts.pipeline corpus/ out/    # CLI
 uvicorn api:app --port 8000        # API, docs at http://localhost:8000/docs
 curl -F file=@report.pdf http://localhost:8000/parse
 
-python test_pipeline.py            # tests
+python -m tests.test_pipeline            # tests
 ```
 
 Logs: console at `LOG_LEVEL` (default INFO); `logs/ingest.log` always gets DEBUG (per-page route, gate failures, retries, every VLM call with tokens).
@@ -63,7 +79,7 @@ Logs: console at `LOG_LEVEL` (default INFO); `logs/ingest.log` always gets DEBUG
 
 ### 1. Move the embedding model out of the API into its own service
 
-**Now:** the dense embedding model (Qwen3-Embedding-0.6B, about 1.2 GB) is loaded inside the API process (`ingest/store/embed.py`, `_dense()`).
+**Now:** the dense embedding model (Qwen3-Embedding-0.6B, about 1.2 GB) is loaded inside the API process (`storage/embed.py`, `_dense()`).
 
 **Problem when we scale:**
 - Every API instance loads its own copy of the model, so 5 instances means 5 copies and 5 times the GPU memory.
@@ -87,7 +103,7 @@ What these servers give us:
 - **Scaling by GPU load,** separately from the API.
 
 What changes in this repo:
-- `embed.dense()` and `embed.dense_query()` call the service instead of the local model. LangChain has client classes for this, so the rest of `ingest/store/` stays the same.
+- `embed.dense()` and `embed.dense_query()` call the service instead of the local model. LangChain has client classes for this, so the rest of `storage/` stays the same.
 - The query still needs Qwen3's `query` prompt, and documents still get none.
 - Add the service to `docker-compose.yml`.
 - Keep the in-process model as the default for local development and tests.
@@ -99,7 +115,7 @@ The same applies later to a reranker model.
 
 **Now:** the caller says who may see a document and which groups it belongs to:
 - Upload: the `acl` form field on `POST /parse` and `POST /ingest` sets the document's allowed groups.
-- Search: `store.py search --groups hr` passes the caller's groups.
+- Search: `scripts/store.py search --groups hr` passes the caller's groups.
 
 The server trusts these values as sent (`# ponytail` comment in `api.py`). Anyone can claim any group and read any document.
 

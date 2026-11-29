@@ -1,4 +1,4 @@
-"""Logging for the entry points (pipeline.py, vlm.py, api.py). Modules just do `log = logging.getLogger(__name__)`.
+"""Logging for the entry points (scripts/*, api.py, evals/*). Modules just do `log = logging.getLogger(__name__)`.
 
 LOG_LEVEL (default INFO; DEBUG adds per-page profiles and cache hits) goes to the console.
 The file LOG_FILE (default logs/ingest.log, rotated at 10 MB x 5) always gets DEBUG: the full trail of every run.

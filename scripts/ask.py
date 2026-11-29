@@ -2,15 +2,15 @@
 (docker compose up -d) and GEMINI_API_KEY. The reranker (~1.2 GB) downloads on the first question.
 
 Usage:
-    python ask.py --groups hr,finance [--thread ID]
+    python -m scripts.ask --groups hr,finance [--thread ID]
 """
 import argparse
 import uuid
 
 from langchain_core.messages import HumanMessage
 
-from ingest.log import setup_logging
-from ingest.rag import graph
+from core.log import setup_logging
+from rag import graph
 
 
 def main():

@@ -8,7 +8,7 @@ from pathlib import Path
 import pymupdf
 
 from ..assets import save_png
-from ..config import MAX_FIG_DPI, MIN_CROP_PX, RENDER_DPI
+from core.config import MAX_FIG_DPI, MIN_CROP_PX, RENDER_DPI
 from ..profile import block_size
 from ..text_checks import BULLET, is_listy, undecodable
 

@@ -17,10 +17,10 @@ from langchain_core.documents import Document
 from langsmith import traceable
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
-from .assemble import render
-from .config import (CHILD_OVERLAP, CHILD_TOKENS, CHUNK_MIN_TOKENS, CHUNKER_VERSION, PARENT_TOKENS, PIPELINE_VERSION,
+from .parsing.assemble import render
+from core.config import (CHILD_OVERLAP, CHILD_TOKENS, CHUNK_MIN_TOKENS, CHUNKER_VERSION, PARENT_TOKENS, PIPELINE_VERSION,
                      TOKENIZER)
-from .models import Element, ParsedDocument
+from core.models import Element, ParsedDocument
 
 log = logging.getLogger(__name__)
 HEADINGS = ("title", "heading")

@@ -7,9 +7,9 @@ from pathlib import Path
 from langchain_core.runnables.config import ContextThreadPoolExecutor
 from langsmith import traceable
 
-from ..assemble import to_markdown
-from ..config import WORKERS
-from ..models import ParsedDocument
+from ..parsing.assemble import to_markdown
+from core.config import WORKERS
+from core.models import ParsedDocument
 from .apply import apply_figure, apply_page, apply_region
 from .gemini import MODEL, RPM, cached_transcribe
 from .prompts import FIGURE_PROMPT

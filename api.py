@@ -6,10 +6,10 @@ POST /parse   upload -> parsed document, synchronously (parse, VLM, chunk; no in
 POST /ingest  upload -> 202 + job id; a background job parses, enriches (VLM text + chunk metadata) and indexes into
               Qdrant/SQLite. GET /ingest/{job_id} for its status. Needs Qdrant; embeddings are local.
 POST /retrieve  query -> top parents with rerank scores, no LLM call (hybrid -> rerank -> parents).
-POST /chat    message (+ thread_id) -> answer from the retriever graph (ingest/rag/graph.py), sources if citations on.
+POST /chat    message (+ thread_id) -> answer from the retriever graph (rag/graph.py), sources if citations on.
 
 Images and text the OCR couldn't read go to the VLM when GEMINI_API_KEY is set; without it /parse skips that step.
-Outputs are also written to INGEST_OUT (default out/), same layout as `python pipeline.py`.
+Outputs are also written to INGEST_OUT (default out/), same layout as `python -m scripts.pipeline`.
 """
 import functools
 import logging
@@ -26,11 +26,13 @@ from fastapi import FastAPI, Form, HTTPException, UploadFile
 from langsmith import traceable
 from pydantic import BaseModel, Field
 
-from ingest import ParsedDocument, parse, store
-from ingest.config import TOP_SIMPLE
+import storage as store
+from core.models import ParsedDocument
+from ingest import parse
+from core.config import TOP_SIMPLE
 from ingest.chunk import chunk_dir
-from ingest.log import setup_logging
-from ingest.sniff import BadFile, sniff
+from core.log import setup_logging
+from ingest.parsing.sniff import BadFile, sniff
 from ingest.vlm.run import run_vlm
 
 OUT = Path(os.environ.get("INGEST_OUT", "out"))
@@ -132,7 +134,7 @@ def _run(job: dict, src: Path, max_pages, acl: str, source_id: str | None):
         job.update(store.index(store.load(OUT / f"{src.stem}.chunks.jsonl")))
         stage(None)
         job["status"] = "done"
-    except Exception as e:  # the job reports it; outputs already on disk stay (retry: store.py index out --only)
+    except Exception as e:  # the job reports it; outputs already on disk stay (retry: python -m scripts.store index out --only)
         log.exception("job %s failed in %s", job["id"], job["stage"])
         job.update(status="failed", error=f"{e!r}"[:300])
     finally:
@@ -223,7 +225,7 @@ class ChatIn(BaseModel):
 @functools.cache
 def rag():
     """(graph module, compiled graph), built on first use: ingestion-only servers never import langgraph."""
-    from ingest.rag import graph
+    from rag import graph
     return graph, graph.build()
 
 

@@ -1,7 +1,7 @@
 import logging
 import time
 
-from .config import MAX_RETRY, TRANSIENT
+from core.config import MAX_RETRY, TRANSIENT
 
 log = logging.getLogger(__name__)
 

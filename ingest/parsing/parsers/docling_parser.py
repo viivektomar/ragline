@@ -2,7 +2,7 @@
 import sys
 from pathlib import Path
 
-from ..config import ARTIFACTS
+from core.config import ARTIFACTS
 from ..text_checks import undecodable
 
 DOCLING_LABELS = {

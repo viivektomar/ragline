@@ -6,7 +6,7 @@ from fastembed import SparseTextEmbedding
 from langchain_huggingface import HuggingFaceEmbeddings
 from qdrant_client import models as m
 
-from ..config import EMBED_BATCH, EMBED_MODEL, SPARSE_MODEL
+from core.config import EMBED_BATCH, EMBED_MODEL, SPARSE_MODEL
 
 
 @cache

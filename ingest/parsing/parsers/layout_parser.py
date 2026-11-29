@@ -9,7 +9,7 @@ from pathlib import Path
 from PIL import Image
 
 from ..assets import save_png
-from ..config import (LAYOUT_MIN_SCORE, LAYOUT_MODEL, MIN_CHARS, MIN_CROP_PX, MIN_OCR_CONF, MIN_WORD_RATE, PROSE,
+from core.config import (LAYOUT_MIN_SCORE, LAYOUT_MODEL, MIN_CHARS, MIN_CROP_PX, MIN_OCR_CONF, MIN_WORD_RATE, PROSE,
                       RENDER_DPI, VLM_MIN_WORDS, VLM_PAGE_SHARE, WORKERS)
 from ..text_checks import undecodable, word_rate
 from .docling_parser import parse_docling
@@ -148,7 +148,7 @@ def layout_page(path: Path, pno: int, img, words, spans, levels, assets) -> tupl
                      "bbox": tuple(f(w[k] for w in orphans) for f, k in ((min, 0), (min, 1), (max, 2), (max, 3))),
                      "meta": {"region": "orphan", "source": "ocr" if ocr else "text_layer"}})
 
-    if ocr:  # region gate: OCR'd prose that isn't words -> needs a VLM (done later by vlm.py, not here)
+    if ocr:  # region gate: OCR'd prose that isn't words -> needs a VLM (done later by ingest/vlm/, not here)
         prose = [r for r in raws if r["type"] in PROSE and r["text"] and not r["meta"].get("furniture")]
         bad = [r for r in prose if (len(r["text"]) >= MIN_CHARS and r["meta"].get("ocr_conf", 1) < MIN_OCR_CONF)
                or (len(r["text"].split()) >= VLM_MIN_WORDS and word_rate(r["text"]) < MIN_WORD_RATE)]

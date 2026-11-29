@@ -3,7 +3,7 @@ from collections import Counter
 
 import pymupdf
 
-from .config import MIN_CHARS, SCAN_IMAGE_COV, TABLE_LINES, VECTOR_FIG_MIN, HEADING_MAX_MEDIAN
+from core.config import MIN_CHARS, SCAN_IMAGE_COV, TABLE_LINES, VECTOR_FIG_MIN, HEADING_MAX_MEDIAN
 from .text_checks import garbage_ratio, is_junk, is_listy, nonword_ratio
 
 

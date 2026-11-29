@@ -4,7 +4,7 @@ import string
 from functools import cache
 from pathlib import Path
 
-from .config import MAX_GARBAGE, MAX_NONWORD, MAX_SYMBOLS, NONWORD_MIN_CHARS
+from core.config import MAX_GARBAGE, MAX_NONWORD, MAX_SYMBOLS, NONWORD_MIN_CHARS
 
 BULLET = re.compile(r"^\s*([•▪◦\-–*]|\(?\d{1,2}[.)]|\(?[a-z][.)])\s+")
 SYMBOLS = set("#<>=+@*/;{}[]\\^~|&!")

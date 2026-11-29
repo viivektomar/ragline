@@ -10,7 +10,7 @@ from functools import cache
 from langchain_core.documents import Document
 from qdrant_client import QdrantClient, models as m
 
-from ..config import COLLECTION, EMBED_DIM, EMBED_VERSION, FETCH_K, QDRANT_URL
+from core.config import COLLECTION, EMBED_DIM, EMBED_VERSION, FETCH_K, QDRANT_URL
 
 log = logging.getLogger(__name__)
 TARGET = f"{COLLECTION}_v{EMBED_VERSION}"

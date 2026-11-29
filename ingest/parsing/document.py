@@ -9,8 +9,8 @@ from pathlib import Path
 from langsmith import traceable
 
 from .assemble import build_elements, to_markdown
-from .config import LAYOUT_MODEL, PIPELINE_VERSION
-from .models import ParsedDocument
+from core.config import LAYOUT_MODEL, PIPELINE_VERSION
+from core.models import ParsedDocument
 from .parsers.text_parser import parse_other, parse_text
 from .pdf import parse_pdf
 from .sniff import sniff

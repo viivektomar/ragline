@@ -5,7 +5,7 @@ from functools import cache
 
 from langchain_core.documents import Document
 
-from ..config import PARENT_DB
+from core.config import PARENT_DB
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS parents (

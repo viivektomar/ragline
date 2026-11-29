@@ -1,4 +1,4 @@
-"""Run: .venv/bin/python test_pipeline.py  (no Docling needed)"""
+"""Run: .venv/bin/python -m tests.test_pipeline  (no Docling needed)"""
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -6,9 +6,9 @@ from types import SimpleNamespace
 import pymupdf
 
 import ingest
-from ingest import assemble, pdf, profile, retry, sniff, text_checks
-from ingest import config as C
-from ingest.parsers import layout_parser
+from ingest.parsing import assemble, pdf, profile, retry, sniff, text_checks
+from core import config as C
+from ingest.parsing.parsers import layout_parser
 
 
 def test():
@@ -72,7 +72,7 @@ def test():
     # words go to the smallest region holding their centre; nothing outside a region is lost
     boxes = [(0, 0, 100, 100), (10, 10, 50, 50)]
     # DOCX headings styled by hand: short all-bold line = heading; a bold sentence isn't
-    from ingest.parsers.docling_parser import _bold_heading
+    from ingest.parsing.parsers.docling_parser import _bold_heading
     bold = SimpleNamespace(formatting=SimpleNamespace(bold=True))
     assert _bold_heading(bold, "3. Annual leave") and not _bold_heading(bold, "Requests are confirmed by the manager.")
     assert not _bold_heading(SimpleNamespace(formatting=SimpleNamespace(bold=False)), "3. Annual leave")
@@ -102,7 +102,7 @@ def test():
     Image.new("RGB", (40, 40), "red").save(tmp / "r.jpg")
     assert gemini.to_vlm_jpeg(tmp / "r.jpg") == (tmp / "r.jpg").read_bytes()
     # empty figure placeholders stay out of markdown; a transcribed figure shows its content under the image
-    from ingest.models import Element
+    from core.models import Element
     figs = [Element(id="a", element_type="figure", text="", meta={"page": 1}),
             Element(id="b", element_type="figure", text="", meta={"page": 1, "image_ref": "x.png"})]
     vlm.apply_figure(figs[1], "| a | b |\n|---|---|\n| 12 | 3.5 |")
@@ -152,7 +152,7 @@ def test():
 
     # chunking: sections at headings, parents -> children, oversized elements split, metadata carried
     from ingest.chunk import chunk, ntok
-    from ingest.models import BBox, Element, ParsedDocument
+    from core.models import BBox, Element, ParsedDocument
 
     def el(i, t, text, page, path=(), level=None):
         box = BBox(page_no=page, coordinates={"x0": 10 + i, "y0": 20, "x1": 100 + i, "y1": 50 + i})
@@ -203,7 +203,7 @@ def test():
     assert len(old - new) == len(new - old) == 1  # one edited paragraph -> one child to re-embed
 
     # heading levels doc-wide: bookmarks win, else section numbers, else the parser's levels stay
-    from ingest.assemble import relevel
+    from ingest.parsing.assemble import relevel
     H = lambda t, lvl=3: {"type": "heading", "text": t, "level": lvl}
     pages = [(1, [{"type": "title", "text": "Paper", "level": 1}, H("Abstract"), H("1 Intro"), H("2 Method")]),
              (2, [H("2.1 Data"), H("A.2 Extra"), H("Appendix B. Tiers")])]
@@ -216,8 +216,8 @@ def test():
     assert relevel(form, []) is None and form[0][1][1]["level"] == 4  # no bookmarks, not numbered: untouched
 
     # store: in-process Qdrant + temp SQLite, fake dense vectors (no model download); bm25 is the real local model
-    from ingest import store
-    from ingest.store import docstore, embed, vectorstore
+    import storage as store
+    from storage import docstore, embed, vectorstore
     vectorstore.QDRANT_URL, docstore.PARENT_DB = ":memory:", tmp / "parents.db"
     calls = []
 
@@ -249,7 +249,7 @@ def test():
     # retriever graph: fake Gemini + fake reranker (word overlap), real Qdrant query on the doc indexed above
     from langchain_core.documents import Document
     from langchain_core.messages import AIMessage
-    from ingest.rag import graph, prompts, rerank
+    from rag import graph, prompts, rerank
     D = lambda cid, pid: Document(id=cid, page_content=cid, metadata={"parent_id": pid})
     assert [d.id for d in rerank.cap([D("a", "p"), D("b", "p"), D("c", "p"), D("d", "q")])] == ["a", "b", "d"]
     g = rerank.group({"q1": [(D("a", "p"), 0.9), (D("b", "p"), 0.5), (D("c", "r"), 0.1)], "q2": [(D("d", "p"), 0.6)]})

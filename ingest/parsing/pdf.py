@@ -8,7 +8,7 @@ from pathlib import Path
 import pymupdf
 
 from .assemble import relevel
-from .config import BATCH, MIN_CHARS, OCR_ROUTES, ON_ERROR, ON_GATE_FAIL, PLANNED, SCAN_IMAGE_COV
+from core.config import BATCH, MIN_CHARS, OCR_ROUTES, ON_ERROR, ON_GATE_FAIL, PLANNED, SCAN_IMAGE_COV
 from .parsers.docling_parser import parse_docling
 from .parsers.layout_parser import parse_layout
 from .parsers.pymupdf_parser import parse_pymupdf

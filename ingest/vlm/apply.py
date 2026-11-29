@@ -1,6 +1,6 @@
 """Write VLM answers back into the parsed document."""
-from ..config import PROSE
-from ..models import Element, ParsedDocument
+from core.config import PROSE
+from core.models import Element, ParsedDocument
 from .gemini import MODEL
 
 

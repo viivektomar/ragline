@@ -20,8 +20,8 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 
-from .. import store
-from ..config import (ANSWER_MODEL, CHAT_RPM, HISTORY_TURNS, MAX_SUBQUERIES, PARENT_MAX_TOKENS, RERANK_MIN,
+import storage as store
+from core.config import (ANSWER_MODEL, CHAT_RPM, HISTORY_TURNS, MAX_SUBQUERIES, PARENT_MAX_TOKENS, RERANK_MIN,
                       RERANK_PER_SUB, RERANK_SIMPLE, ROUTER_MODEL, TOP_COMPLEX, TOP_SIMPLE)
 from . import prompts, rerank
 

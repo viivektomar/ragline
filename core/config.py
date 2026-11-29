@@ -48,7 +48,7 @@ HEADING_MAX_MEDIAN = 80  # chars: a heading size's blocks are short lines; body-
 PROSE = {"title", "heading", "paragraph", "list_item", "caption"}  # element types that hold running text
 
 # ---------- chunking (ingest/chunk.py) ----------
-# starting values, not yet measured on the corpus: tune with `python chunk.py out` (re-chunks, no re-parse)
+# starting values, not yet measured on the corpus: tune with `python -m scripts.chunk out` (re-chunks, no re-parse)
 TOKENIZER = "cl100k_base"  # tiktoken encoding used to count every size below
 PARENT_TOKENS = 2000  # parent = heading section, packed up to this; what the LLM gets
 CHILD_TOKENS = 300  # child = what gets embedded and searched
@@ -56,20 +56,20 @@ CHILD_OVERLAP = 40  # only inside an element that is recursively split
 CHUNK_MIN_TOKENS = 50  # a smaller section (e.g. a heading right before a subheading) merges into the next one
 CHUNKER_VERSION = "2"  # bump when chunking logic or sizes change
 
-# ---------- vector store (ingest/store.py) ----------
+# ---------- vector store (storage/) ----------
 QDRANT_URL = os.environ.get("QDRANT_URL", "http://localhost:6333")  # ":memory:" = in-process, for tests
 COLLECTION = os.environ.get("COLLECTION", "chunks")  # an alias: search reads it, writes go to f"{COLLECTION}_v{EMBED_VERSION}"
 # local: no quota, no cost, documents stay on the machine. Gemini embedding-001 (v1) hit its free tier's 100 texts/min.
 # Upgrade path if the eval set shows misses: Qwen/Qwen3-Embedding-4B (EMBED_DIM 2560), same code.
 EMBED_MODEL = "Qwen/Qwen3-Embedding-0.6B"
 EMBED_DIM = 1024  # the model's native size
-EMBED_VERSION = "2"  # bump when EMBED_MODEL / EMBED_DIM change -> new collection, re-index, `store.py switch`
+EMBED_VERSION = "2"  # bump when EMBED_MODEL / EMBED_DIM change -> new collection, re-index, `scripts/store.py switch`
 EMBED_BATCH = 32  # texts per forward pass; children are <= CHILD_TOKENS, so memory stays small
 SPARSE_MODEL = "Qdrant/bm25"  # term frequencies only; Qdrant applies IDF itself (Modifier.IDF), so it stays current
 FETCH_K = 40  # candidates per vector (dense, bm25) before RRF fusion
 PARENT_DB = Path(os.environ.get("PARENT_DB", "store/parents.db"))
 
-# ---------- retriever (ingest/rag/) ----------
+# ---------- retriever (rag/) ----------
 # starting values, not yet measured: tune on an eval set of real questions (recall@k of the right parent, refusals)
 ROUTER_MODEL = os.environ.get("ROUTER_MODEL", "gemini-3.5-flash-lite")  # analyze, chit-chat, simple answers
 ANSWER_MODEL = os.environ.get("ANSWER_MODEL", "gemini-3.8-flash")  # complex / multihop answers

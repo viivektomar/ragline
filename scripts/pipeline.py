@@ -9,9 +9,9 @@ Errors retry (transient) then escalate to the old Docling parsers. Then the VLM 
 
 Code: ingest/ (sniff -> profile -> parsers/ -> pdf -> assemble -> document).
 
-Usage: python pipeline.py corpus out [--max-pages N]
+Usage: python -m scripts.pipeline corpus out [--max-pages N]
 After parsing, figures and flagged text go to Gemini automatically when GEMINI_API_KEY is set,
-then every doc is chunked into out/<stem>.chunks.jsonl (see chunk.py). [--acl g1,g2] [--source-id ID]
+then every doc is chunked into out/<stem>.chunks.jsonl (see ingest/chunk.py). [--acl g1,g2] [--source-id ID]
 """
 import argparse
 import logging
@@ -23,8 +23,8 @@ from pathlib import Path
 
 from ingest import parse
 from ingest.chunk import chunk_dir
-from ingest.log import setup_logging
-from ingest.sniff import BadFile
+from core.log import setup_logging
+from ingest.parsing.sniff import BadFile
 from ingest.vlm.run import run_vlm
 
 log = logging.getLogger("pipeline")
