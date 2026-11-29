@@ -14,6 +14,7 @@ from pathlib import Path
 
 import tiktoken
 from langchain_core.documents import Document
+from langsmith import traceable
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from .assemble import render
@@ -116,6 +117,8 @@ def _boxes(els: list[Element]) -> list[dict]:
     return [{"page_no": p, **c} for p, c in sorted(by_page.items())]
 
 
+@traceable(name="chunk", process_inputs=lambda i: {"doc_id": i["doc"].doc_id, "source": i["doc"].source},
+           process_outputs=lambda docs: {"chunks": len(docs)})
 def chunk(doc: ParsedDocument, ingested_at: str | None = None) -> list[Document]:
     """Parents first, then children, both in reading order. Ids are deterministic per file version (doc_id)."""
     ingested_at = ingested_at or datetime.now(UTC).isoformat(timespec="seconds")

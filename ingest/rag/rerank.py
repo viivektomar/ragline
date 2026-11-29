@@ -2,6 +2,7 @@
 from functools import cache
 
 from langchain_core.documents import Document
+from langsmith import traceable
 
 from ..config import CAP_PER_PARENT, RERANK_MIN, RERANK_MODEL
 
@@ -15,6 +16,7 @@ def _model():
     return CrossEncoder(RERANK_MODEL, activation_fn=torch.nn.Sigmoid())
 
 
+@traceable(name="rerank")
 def score(pairs: list[tuple[str, str]]) -> list[float]:
     """(query, text) -> relevance 0..1, all pairs in one batch."""
     return _model().predict(pairs).tolist() if pairs else []

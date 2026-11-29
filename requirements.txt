@@ -15,3 +15,4 @@ fastembed==0.9.1  # local BM25 sparse vectors (Qdrant/bm25); downloads the model
 sentence-transformers==6.3.0  # local dense embeddings (Qwen3-Embedding); torch comes with the layout model
 langchain-huggingface==1.2.3  # LangChain wrapper for it
 langgraph==1.2.24  # retriever graph (ingest/rag/graph.py)
+langsmith==0.14.17  # tracing (LANGSMITH_TRACING=true + LANGSMITH_API_KEY in .env); no-op when off

@@ -12,6 +12,7 @@ import json
 import logging
 
 from langchain_core.documents import Document
+from langsmith import traceable
 
 from . import docstore, embed, vectorstore
 
@@ -19,6 +20,8 @@ log = logging.getLogger(__name__)
 switch = vectorstore.switch
 
 
+@traceable(name="index", process_inputs=lambda i: {"source_id": i["chunks"][0].metadata["source_id"] if i["chunks"] else None,
+                                                 "chunks": len(i["chunks"])})
 def index(chunks: list[Document]) -> dict:
     """All chunks of one document version (output of chunk()). Re-indexing replaces that source_id's old chunks."""
     if not chunks:
@@ -71,6 +74,7 @@ def _child(payload: dict) -> Document:
     return Document(id=meta["chunk_id"], page_content=meta.pop("page_content"), metadata=meta)
 
 
+@traceable(name="hybrid_search", run_type="retriever")
 def search_children(queries: list[str], groups: list[str], where: dict | None = None) -> list[list[Document]]:
     """One ranked list of children per query (hybrid, RRF, best first), all in one batched embed + one Qdrant call.
     where: see access_filter()."""

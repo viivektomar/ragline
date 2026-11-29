@@ -6,6 +6,8 @@ from datetime import datetime, timezone
 from importlib.metadata import version
 from pathlib import Path
 
+from langsmith import traceable
+
 from .assemble import build_elements, to_markdown
 from .config import LAYOUT_MODEL, PIPELINE_VERSION
 from .models import ParsedDocument
@@ -16,6 +18,8 @@ from .sniff import sniff
 log = logging.getLogger(__name__)
 
 
+@traceable(name="parse", process_outputs=lambda d: {"doc_id": d.doc_id, "elements": len(d.elements),
+                                                   "pages": [p.get("used") for p in d.metadata.get("pages", [])]})
 def parse(path: Path, max_pages: int | None = None, assets: Path | None = None) -> ParsedDocument:
     """assets: folder for figure / VLM crops (PNG, lossless); None = don't save images."""
     data = path.read_bytes()

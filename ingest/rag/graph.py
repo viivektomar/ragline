@@ -15,6 +15,7 @@ from langchain_core.documents import Document
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
 from langchain_core.rate_limiters import InMemoryRateLimiter
 from langchain_google_genai import ChatGoogleGenerativeAI
+from langsmith import traceable
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
@@ -194,9 +195,12 @@ def build(checkpointer=None):
 def turn(app, thread_id: str, message: str, groups: list[str], where: dict | None = None, citations: bool = True) -> dict:
     """One user message on a thread -> final state (answer, sources, docs)."""
     return app.invoke({"messages": [HumanMessage(message)], "groups": groups, "where": where, "citations": citations},
-                      {"configurable": {"thread_id": thread_id}})
+                      # LangSmith: one "chat" trace per turn; thread_id metadata groups a conversation's turns into a thread
+                      {"configurable": {"thread_id": thread_id}, "run_name": "chat",
+                       "metadata": {"thread_id": thread_id, "groups": groups}})
 
 
+@traceable(name="retrieve")
 def search(query: str, groups: list[str], where: dict | None = None, k: int = TOP_SIMPLE) -> list[tuple[Document, float]]:
     """Retrieval only, no LLM call: hybrid -> cap -> rerank -> top k parents (expanded), each with its best score."""
     s = {"queries": [query], "groups": groups, "where": where}

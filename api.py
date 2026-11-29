@@ -23,6 +23,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi import FastAPI, Form, HTTPException, UploadFile
+from langsmith import traceable
 from pydantic import BaseModel, Field
 
 from ingest import ParsedDocument, parse, store
@@ -109,6 +110,7 @@ def parse_upload(file: UploadFile, max_pages: int | None = None, acl: str = ACL,
     return _enrich(src.stem)
 
 
+@traceable(name="ingest_job", process_inputs=lambda i: {"file": i["src"].name, "acl": i["acl"], "source_id": i["source_id"]})
 def _run(job: dict, src: Path, max_pages, acl: str, source_id: str | None):
     """parse -> enrich -> index; the job dict is the status GET /ingest/{id} returns."""
     job.update(status="running", started_at=_now(), seconds={})

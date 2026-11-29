@@ -2,8 +2,10 @@
 import logging
 import time
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+from langchain_core.runnables.config import ContextThreadPoolExecutor
+from langsmith import traceable
 
 from ..assemble import to_markdown
 from ..config import WORKERS
@@ -15,6 +17,7 @@ from .prompts import FIGURE_PROMPT
 log = logging.getLogger(__name__)
 
 
+@traceable(name="vlm")
 def run_vlm(out: Path, key: str, keep=lambda stem: True, limit: int | None = None):
     """Updates out/<doc>.json and .md in place for docs whose name passes keep(). Already-done figures are skipped."""
     cache_dir = out / ".vlm_cache"
@@ -49,7 +52,7 @@ def run_vlm(out: Path, key: str, keep=lambda stem: True, limit: int | None = Non
             return job, None, repr(e)[:200]
 
     stats, tokens = Counter(), Counter()
-    with ThreadPoolExecutor(WORKERS) as ex:
+    with ContextThreadPoolExecutor(WORKERS) as ex:
         for (f, (kind, ref), _), got, err in ex.map(work, jobs):
             if err:
                 stats["failed"] += 1
