@@ -58,7 +58,7 @@ CHUNKER_VERSION = "2"  # bump when chunking logic or sizes change
 
 # ---------- vector store (ingest/store.py) ----------
 QDRANT_URL = os.environ.get("QDRANT_URL", "http://localhost:6333")  # ":memory:" = in-process, for tests
-COLLECTION = "chunks"  # an alias: search reads it, writes go to f"{COLLECTION}_v{EMBED_VERSION}"
+COLLECTION = os.environ.get("COLLECTION", "chunks")  # an alias: search reads it, writes go to f"{COLLECTION}_v{EMBED_VERSION}"
 # local: no quota, no cost, documents stay on the machine. Gemini embedding-001 (v1) hit its free tier's 100 texts/min.
 # Upgrade path if the eval set shows misses: Qwen/Qwen3-Embedding-4B (EMBED_DIM 2560), same code.
 EMBED_MODEL = "Qwen/Qwen3-Embedding-0.6B"
