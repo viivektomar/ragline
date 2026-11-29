@@ -85,6 +85,13 @@ def test():
     body = {"type": "paragraph", "text": "Same sentence", "bbox": (50, 400, 300, 420)}
     pages, rep = pdf.drop_repeating([(n, [hdr(n), body]) for n in range(1, 6)], {n: 800 for n in range(1, 6)})
     assert rep == ["annual report # | page #"] and all(raws == [body] for _, raws in pages)
+    # mixed routes: layout pages tag their copies, plain pages don't; all copies count, so the 2 untagged go too
+    tagged = lambda n: {**hdr(n), "meta": {"furniture": True}}
+    pages, rep = pdf.drop_repeating([(n, [tagged(n) if n < 4 else hdr(n), body]) for n in range(1, 6)],
+                                    {n: 800 for n in range(1, 6)})
+    assert rep and all(raws == [body] for _, raws in pages)
+    pages, _ = pdf.drop_repeating([(1, [tagged(1), body])], {1: 800})  # tagged, once: still furniture
+    assert pages == [(1, [body])]
 
     # VLM upload: transparent PNG becomes white (not black) JPEG; existing JPEG is passed through untouched
     import io

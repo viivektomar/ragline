@@ -20,7 +20,10 @@ REGION_TYPES = {
     "footnote": "paragraph", "figure_title": "caption", "vision_footnote": "caption", "table": "table",
     "image": "figure", "chart": "figure", "seal": "figure", "formula": "formula", "algorithm": "code",
 }
-DROP_REGIONS = {"header", "footer", "number", "formula_number"}  # page furniture
+DROP_REGIONS = {"number", "formula_number"}  # page numbers: never content
+# kept but tagged: drop_repeating counts them with the other pages' copies (a pymupdf page has no header detector),
+# then drops what's left. Dropping them here hid copies, so a header on 7 pages looked like it was on 2
+FURNITURE = {"header", "footer"}
 _layout_lock, _docling_lock = threading.Lock(), threading.Lock()  # one model instance each; OCR runs unlocked
 
 
@@ -111,6 +114,10 @@ def layout_page(path: Path, pno: int, img, words, spans, levels, assets) -> tupl
         if undecodable(text, kind):
             text = ""  # undecodable glyphs (chart labels in a broken font)
         raw = {"type": kind, "text": text, "bbox": box, "meta": {"region": lab, "source": "ocr" if ocr else "text_layer"}}
+        # a scan's header band can hold the only copy of a fact (certificate number): not furniture, so it stays
+        # unless it repeats across pages
+        if lab in FURNITURE and not (ocr and lab == "header"):
+            raw["meta"]["furniture"] = True
         if ocr and text:
             raw["meta"]["ocr_conf"] = round(sum(w[5] * len(w[4]) for w in got[i]) / sum(len(w[4]) for w in got[i]), 3)
         if kind == "table":
@@ -142,7 +149,7 @@ def layout_page(path: Path, pno: int, img, words, spans, levels, assets) -> tupl
                      "meta": {"region": "orphan", "source": "ocr" if ocr else "text_layer"}})
 
     if ocr:  # region gate: OCR'd prose that isn't words -> needs a VLM (done later by vlm.py, not here)
-        prose = [r for r in raws if r["type"] in PROSE and r["text"]]
+        prose = [r for r in raws if r["type"] in PROSE and r["text"] and not r["meta"].get("furniture")]
         bad = [r for r in prose if (len(r["text"]) >= MIN_CHARS and r["meta"].get("ocr_conf", 1) < MIN_OCR_CONF)
                or (len(r["text"].split()) >= VLM_MIN_WORDS and word_rate(r["text"]) < MIN_WORD_RATE)]
         total = sum(len(r["text"]) for r in prose)

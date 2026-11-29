@@ -44,7 +44,8 @@ def contiguous(pages: list[int], size: int = BATCH):
 
 def drop_repeating(pages: list[tuple[int, list[dict]]], heights: dict[int, float], band=0.1, share=0.3):
     """Running headers/footers: the same text (digits ignored, so 'Page 7' == 'Page 8') near the top or bottom
-    edge of many pages. Done once per document, for every parser: no single page can see the repetition."""
+    edge of many pages. Done once per document, for every parser: no single page can see the repetition.
+    Regions the layout model tagged as furniture count towards the repetition, then go whether they repeat or not."""
     def key(r, h):
         b = r.get("bbox")
         if not b or not r["text"] or band * h < (b[1] + b[3]) / 2 < (1 - band) * h:
@@ -53,7 +54,8 @@ def drop_repeating(pages: list[tuple[int, list[dict]]], heights: dict[int, float
 
     seen = Counter(k for p, raws in pages for k in {key(r, heights[p]) for r in raws} - {None})
     rep = {k for k, c in seen.items() if c >= max(3, share * len(pages))}
-    return [(p, [r for r in raws if key(r, heights[p]) not in rep]) for p, raws in pages], sorted(rep)
+    return [(p, [r for r in raws if key(r, heights[p]) not in rep and not (r.get("meta") or {}).get("furniture")])
+            for p, raws in pages], sorted(rep)
 
 
 def parse_pdf(path: Path, max_pages: int | None, assets: Path | None = None):
