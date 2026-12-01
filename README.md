@@ -98,6 +98,12 @@ Logs: console at `LOG_LEVEL` (default INFO); `logs/ingest.log` always gets DEBUG
 
 **Plan:** the API saves the upload to shared storage, writes a job row and queues it (**arq**/**RQ** on Redis, **Celery**, or a Postgres table with `SKIP LOCKED`). N worker processes run `_run()` (already self-contained) with automatic retries. The VLM and embedding rate limits move to Redis so they're shared across workers. Re-running a job is safe, because `doc_id` is the file hash.
 
+### 4. Real multi-hop retrieval
+
+**Now:** `analyze` already labels a question `multihop` when one answer is needed to ask the next ("Who wrote the policy on X, and what else did they approve?"). The graph treats it as `complex`: all sub-queries are searched at once, so the second one can't use what the first found.
+
+**Plan:** a loop in the LangGraph graph: search the first hop, extract the fact it needs (for example the person's name), rewrite the next sub-query with it, search again, then answer from all hops together. Limit it to `MAX_SUBQUERIES` hops, and stop early with "not found" when a hop finds nothing above `RERANK_MIN`.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
