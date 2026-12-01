@@ -86,10 +86,6 @@ The steps:
 | Analyze, simple answers | `ROUTER_MODEL` (default Gemini Flash-Lite) | API, own rate limiter (`CHAT_RPM`) |
 | Complex answers | `ANSWER_MODEL` | API |
 
-## Evaluation
-
-`evals/r6_eval.py` builds its own index for a fixed slice of documents, then runs test cases for ingestion, retrieval, grounded generation and citations. [evals/R6_report.md](../evals/R6_report.md) has the results: 12/12 after fixes, with before and after for each case.
-
 ## Tests
 
 `python -m tests.test_pipeline` covers storage and the graph with no Docker and no downloads:

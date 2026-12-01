@@ -56,4 +56,3 @@ Outputs: `out/<stem>.json` (no markdown), `out/<stem>.md`, `out/<stem>_assets/*.
 - Gemini calls go through LangChain only (project tech stack); don't add a raw REST client.
 - Parsing the corpus and VLM calls are slow and the VLM costs money: don't re-parse or re-run the VLM unless asked.
 - Commit messages and PRs: no Claude / Co-Authored-By attribution lines.
-- `docs/*.html` predates the `ingest/` package and still references functions from the old single-file `pipeline.py`.

@@ -69,8 +69,6 @@ storage/                chunks -> Qdrant (children) + SQLite (parents)    (see r
 rag/                    LangGraph retriever + chat                        (see rag/README.md)
 scripts/                CLIs, run as `python -m scripts.<name>`: pipeline, vlm, chunk, store, ask
 tests/test_pipeline.py  all tests: `python -m tests.test_pipeline` (no models or Docker needed)
-evals/                  R6 eval: script and report
-docs/                   early design guides (HTML/PDF); they predate the package layout
 corpus/                 sample documents (not committed, see corpus/README.md)
 ```
 
