@@ -80,63 +80,23 @@ Logs: console at `LOG_LEVEL` (default INFO); `logs/ingest.log` always gets DEBUG
 
 ## Future improvements
 
-### 1. Move the embedding model out of the API into its own service
+### 1. Embedding and reranker models as their own service
 
-**Now:** the dense embedding model (Qwen3-Embedding-0.6B, about 1.2 GB) is loaded inside the API process (`storage/embed.py`, `_dense()`).
+**Now:** both models (~1.2 GB each) load inside the API process (`storage/embed.py`, `rag/rerank.py`). Every API instance holds its own copy, starts slowly, and can't be scaled apart from the GPU work.
 
-**Problem when we scale:**
-- Every API instance loads its own copy of the model, so 5 instances means 5 copies and 5 times the GPU memory.
-- Each new instance starts slowly, because it has to load the model first.
-- The API and the model can't be scaled separately. Search traffic needs more API copies, while embedding needs more GPU.
-- One request at a time per process wastes the GPU, which is fastest when it gets many texts together.
+**Plan:** serve them once with **TEI** (Hugging Face Text Embeddings Inference) or **vLLM**, and have the API and workers call it over HTTP. These servers batch requests that arrive together, so the GPU is used well. Keep the in-process model for local development and tests, and fall back to BM25-only search if the service is down.
 
-**Plan:** run the model as a separate embedding service, and have the API (and the ingestion workers) call it over HTTP.
+### 2. Access groups from a JWT, not from the client
 
-```
-API × N (no model, CPU only) ──HTTP──► Embedding service (GPU, model loaded once) ◄── ingestion workers
-```
+**Now:** the client sends its own `acl` on upload and `groups` on search, and the server trusts them. Anyone can claim any group.
 
-Options to learn and compare:
-- **TEI** (Hugging Face Text Embeddings Inference): built only for embedding and reranker models, simple to run in Docker.
-- **vLLM**: general model server with an OpenAI-compatible `/v1/embeddings` API. Can also serve the reranker and LLMs.
-- **Ollama**: easiest for local use (GGUF quantized models), less suited to high traffic.
+**Plan:** users log in through an identity provider (Okta, Azure AD, Keycloak, ...). A FastAPI dependency verifies the signed JWT (PyJWT + JWKS), returns `401` without one, and takes the groups only from the token. The document's ACL comes from its source system (SharePoint/Drive permissions), and permission changes update the `acl` payload without re-embedding.
 
-What these servers give us:
-- **Dynamic batching:** requests that arrive a few milliseconds apart are grouped into one GPU call, so throughput is much higher.
-- **Scaling by GPU load,** separately from the API.
+### 3. Ingestion jobs on workers with a durable queue
 
-What changes in this repo:
-- `embed.dense()` and `embed.dense_query()` call the service instead of the local model. LangChain has client classes for this, so the rest of `storage/` stays the same.
-- The query still needs Qwen3's `query` prompt, and documents still get none.
-- Add the service to `docker-compose.yml`.
-- Keep the in-process model as the default for local development and tests.
-- Add a timeout. If the service is down, search can fall back to BM25 only.
+**Now:** `POST /ingest` keeps jobs in an in-memory dict and runs them one at a time on a thread inside the API. A restart loses every job, a big PDF slows down chat, and failed jobs aren't retried.
 
-The same applies later to a reranker model.
-
-### 2. Take access groups from a JWT token, not from the client
-
-**Now:** the caller says who may see a document and which groups it belongs to:
-- Upload: the `acl` form field on `POST /parse` and `POST /ingest` sets the document's allowed groups.
-- Search: `scripts/store.py search --groups hr` passes the caller's groups.
-
-The server trusts these values as sent (`# ponytail` comment in `api.py`). Anyone can claim any group and read any document.
-
-**Plan:** the user logs in through an identity provider (Okta, Azure AD, Google Workspace, Keycloak, ...) and sends a signed **JWT** with every request. The server checks the signature and reads the user's groups from the token. A group in the request body is ignored.
-
-```
-User ──login──► Identity provider ──signed JWT (user id, groups, tenant)──► User
-User ──request + "Authorization: Bearer <JWT>"──► API: verify signature + expiry
-                                                  └─► groups from token ──► Qdrant ACL filter + parent re-check
-```
-
-What changes in this repo:
-- A FastAPI dependency (`Depends`) that verifies the token, using PyJWT and the provider's public keys (JWKS), and returns `user` and `groups`. Requests without a valid token get `401`.
-- Search: groups come only from the token. The existing ACL filter in Qdrant and the second check on parents stay as they are.
-- Upload: the document's ACL comes from where the file came from, such as SharePoint or Drive permissions, or a rule like "only admins of group X may upload to X". The client shouldn't be able to set it freely.
-- Permission changes, like someone leaving HR: update the `acl` payload in Qdrant (`set_payload`) and on the parents in SQLite or Postgres, with no re-embedding.
-- A future search cache must include the groups in its key, or one user's results leak to another.
-- Tests: tokens signed with a test key.
+**Plan:** the API saves the upload to shared storage, writes a job row and queues it (**arq**/**RQ** on Redis, **Celery**, or a Postgres table with `SKIP LOCKED`). N worker processes run `_run()` (already self-contained) with automatic retries. The VLM and embedding rate limits move to Redis so they're shared across workers. Re-running a job is safe, because `doc_id` is the file hash.
 
 ## License
 
