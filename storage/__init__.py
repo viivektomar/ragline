@@ -1,7 +1,7 @@
 """Fourth pass: chunks -> Qdrant (children, dense + bm25 vectors) and SQLite (parents). Then hybrid search.
 
 This file is only the order of operations; each store lives in its own module:
-    embed.py        text -> dense (Gemini) and sparse (BM25) vectors
+    embed.py        text -> dense (local Qwen3-Embedding) and sparse (BM25) vectors
     vectorstore.py  Qdrant: children, filters, hybrid query
     docstore.py     SQLite: parents
 

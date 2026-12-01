@@ -5,3 +5,7 @@ out/
 logs/
 /store/
 /qdrant_storage/
+.DS_Store
+.playwright-mcp/
+/corpus/*
+!/corpus/README.md

@@ -1,79 +1,84 @@
-# Document Ingestion Pipeline
+# ragline
 
-Any document (PDF, scan, DOCX, PPTX, image, Markdown) → structured elements + Markdown.
-Each PDF page goes to the cheapest parser that can read it; figures and unreadable text go to a VLM.
+Document ingestion and retrieval-augmented generation (RAG), end to end:
 
-## Architecture
+- **Ingestion:** any file (PDF, scan, DOCX, PPTX, image, HTML, Markdown) becomes typed elements with page, bounding box and heading path, plus Markdown. Each PDF page goes to the cheapest parser that can read it. Figures and unreadable text go to a vision model (Gemini).
+- **Indexing:** parent/child chunks. Children go to Qdrant with dense and BM25 vectors (hybrid search). Parents go to SQLite. Every chunk carries an access list.
+- **Retrieval and chat:** a LangGraph graph rewrites the question, runs hybrid search, reranks locally, expands to parent sections and answers with citations. It says "not found" instead of guessing.
 
 ```mermaid
-flowchart TD
-    A[Upload / file] --> B{sniff<br/>file type from bytes}
-    B -->|PDF| C[profile every page<br/>chars, images, vector lines, columns]
-    B -->|txt / md| T[text_parser]
-    B -->|docx / pptx / html / image| D[Docling]
-
-    C --> R{route}
-    R -->|simple text page| P[PyMuPDF<br/>text layer]
-    R -->|tables / 2 columns / vector charts| L[Layout model<br/>PP-DocLayoutV3]
-    R -->|scanned / junk text layer| LO[Layout model + OCR<br/>Apple Vision]
-
-    L & LO --> RG[per region:<br/>text → text layer or OCR<br/>table → Docling<br/>figure → PNG crop]
-    P & RG --> G{quality gate}
-    G -->|fail| LO
-    G -->|parse error| D
-    G -->|ok| M
-
-    D & T --> M[assemble<br/>drop headers/footers, heading paths]
-    M --> V{figures or flagged OCR?<br/>GEMINI_API_KEY set?}
-    V -->|yes| VLM[Gemini VLM<br/>tables → Markdown, charts → data table,<br/>bad OCR → re-read]
-    V -->|no| O
-    VLM --> O[out/name.json + name.md + name_assets/]
+flowchart LR
+    F[file] --> P[parse<br/>per-page routing] --> V[VLM pass<br/>figures, bad OCR] --> C[chunk<br/>parents + children]
+    C --> Q[(Qdrant<br/>children: dense + BM25)]
+    C --> S[(SQLite<br/>parents)]
+    U[question] --> G[rag graph<br/>analyze → search → rerank → expand → generate]
+    Q & S --> G --> A[answer + citations]
 ```
+
+| Part | Folder | Details |
+|---|---|---|
+| Parsing, VLM, chunking | `ingest/` | [ingest/README.md](ingest/README.md) |
+| Vector store, retriever, chat | `storage/`, `rag/` | [rag/README.md](rag/README.md) |
+
+## Quick start
+
+Requirements: Python 3.14, Docker (for Qdrant). Developed on macOS, where OCR uses Apple Vision. On Linux, install `docling` without the `[ocrmac]` extra in `requirements.txt`; Docling then falls back to EasyOCR.
+
+```bash
+python -m venv .venv && .venv/bin/pip install -r requirements.txt
+cp .env.example .env        # add GEMINI_API_KEY; without it the VLM step is skipped and chat is unavailable
+docker compose up -d        # Qdrant on :6333
+
+# CLI: parse -> VLM -> chunk, then index, then ask
+.venv/bin/python -m scripts.pipeline corpus/ out/ --acl hr   # --acl: groups allowed to see these docs
+.venv/bin/python -m scripts.store index out
+.venv/bin/python -m scripts.ask --groups hr
+
+# or the API (docs at http://localhost:8000/docs)
+.venv/bin/uvicorn api:app --port 8000
+```
+
+`corpus/` is empty in the repo. [corpus/README.md](corpus/README.md) lists the sample documents and where to download them, or you can use your own files.
+
+The first run downloads the local models: PP-DocLayoutV3, the Docling models, Qwen3-Embedding-0.6B, Qwen3-Reranker-0.6B and BM25.
+
+## API
+
+| Endpoint | What it does |
+|---|---|
+| `POST /parse` | Upload a file, get the `ParsedDocument` back (sync; not indexed) |
+| `POST /ingest` → `GET /ingest/{job_id}` | Upload a file; a background job parses, runs the VLM pass, chunks and indexes it |
+| `POST /retrieve` | Hybrid search, rerank and parent expansion, no LLM |
+| `POST /chat` | One conversation turn with citations; pass `thread_id` to continue |
+
+```bash
+curl -F file=@report.pdf -F acl=hr http://localhost:8000/ingest
+curl -X POST localhost:8000/chat -H 'content-type: application/json' \
+     -d '{"message": "What was revenue in 2023?", "groups": ["hr"]}'
+```
+
+Bad files (empty, corrupted, password-protected, plain zip) are rejected up front with `422` and a reason.
 
 ## Code layout
 
-Top-level packages split by job: `ingest/` turns files into chunks, `storage/` indexes them, `rag/` answers questions over them. `core/` is shared by all three.
-
 ```
 api.py                  FastAPI: /parse, /ingest (job), /retrieve, /chat
-core/                   shared
-├── config.py           every threshold and route table
-├── models.py           ParsedDocument, Element, BBox
-└── log.py              logging setup for the entry points
-ingest/                 file -> chunks, stages in run order
-├── parsing/            1. file -> ParsedDocument
-│   ├── document.py     parse() entry point
-│   ├── sniff.py        file type from bytes; rejects bad files
-│   ├── profile.py      per-page profile -> route
-│   ├── pdf.py          PDF flow: batches, quality gate, retry, escalation
-│   ├── assemble.py     elements, heading levels, Markdown
-│   ├── parsers/        pymupdf, layout (PP-DocLayoutV3 + OCR), docling, text
-│   └── assets.py, retry.py, text_checks.py
-├── vlm/                2. Gemini: figures, unreadable OCR
-└── chunk.py            3. parent + child chunks
-storage/                chunks -> Qdrant (children, hybrid search) + SQLite (parents)
-rag/                    LangGraph retriever + chat: analyze, search, rerank, generate
+core/                   shared: config.py (every threshold and route table), models.py, log.py
+ingest/                 file -> chunks: parsing/, vlm/, chunk.py          (see ingest/README.md)
+storage/                chunks -> Qdrant (children) + SQLite (parents)    (see rag/README.md)
+rag/                    LangGraph retriever + chat                        (see rag/README.md)
 scripts/                CLIs, run as `python -m scripts.<name>`: pipeline, vlm, chunk, store, ask
-tests/test_pipeline.py  all tests
-evals/                  R6 eval script and report
-docs/                   design guides (HTML/PDF)
-corpus/                 sample documents
+tests/test_pipeline.py  all tests: `python -m tests.test_pipeline` (no models or Docker needed)
+evals/                  R6 eval: script and report
+docs/                   early design guides (HTML/PDF); they predate the package layout
+corpus/                 sample documents (not committed, see corpus/README.md)
 ```
 
-## Run
+## Configuration
 
-```bash
-pip install -r requirements.txt
-echo "GEMINI_API_KEY=..." > .env    # optional, git-ignored: without it the VLM step is skipped
+Secrets and model names come from `.env` (see `.env.example`); a variable set in the shell wins. Every threshold, route table and size is in `core/config.py`, with a comment on how it was measured.
 
-python -m scripts.pipeline corpus/ out/    # CLI
-uvicorn api:app --port 8000        # API, docs at http://localhost:8000/docs
-curl -F file=@report.pdf http://localhost:8000/parse
-
-python -m tests.test_pipeline            # tests
-```
-
-Logs: console at `LOG_LEVEL` (default INFO); `logs/ingest.log` always gets DEBUG (per-page route, gate failures, retries, every VLM call with tokens).
+Logs: console at `LOG_LEVEL` (default INFO); `logs/ingest.log` always gets DEBUG (per-page route, gate failures, retries, every VLM call with tokens). Set `LANGSMITH_TRACING=true` to trace parsing, the VLM pass, indexing and the RAG graph in LangSmith.
 
 ## Future improvements
 
@@ -134,3 +139,7 @@ What changes in this repo:
 - Permission changes, like someone leaving HR: update the `acl` payload in Qdrant (`set_payload`) and on the parents in SQLite or Postgres, with no re-embedding.
 - A future search cache must include the groups in its key, or one user's results leak to another.
 - Tests: tokens signed with a test key.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

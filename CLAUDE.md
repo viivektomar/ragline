@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Document ingestion pipeline: any file (PDF, scan, DOCX, PPTX, image, HTML, Markdown) → `ParsedDocument` (typed elements with bbox, heading path, metadata) + Markdown. Python 3.14, macOS (Apple Vision OCR via `docling[ocrmac]`). The git root is the parent directory; this project lives in `Project-2/` (the parent's `connector.py` / `test-docs/` are a separate exercise).
+Document ingestion pipeline: any file (PDF, scan, DOCX, PPTX, image, HTML, Markdown) → `ParsedDocument` (typed elements with bbox, heading path, metadata) + Markdown. Then chunking, a Qdrant + SQLite index and a LangGraph RAG chat over it. Python 3.14, macOS (Apple Vision OCR via `docling[ocrmac]`). Part READMEs: `ingest/README.md`, `rag/README.md`. `corpus/` PDFs are not committed (sources in `corpus/README.md`).
 
 ## Commands
 
